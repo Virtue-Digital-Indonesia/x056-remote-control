@@ -913,15 +913,17 @@ window.createControlRoom = function (engine) {
     const five=windows.find(w=>/^5[ -]hour$/i.test(w.label)),seven=windows.find(w=>/^7[ -]day$/i.test(w.label));
     return {five,seven,other:windows.filter(w=>w!==five&&w!==seven),all:windows};
   }
-  function quotaFreshness(a) { return a.quotaStale?`<small class="cr-stale">Cached reading${a.quotaAt?' · '+esc(new Date(a.quotaAt).toLocaleString()):''}</small>`:a.quotaError?'<small class="cr-stale">Usage temporarily unavailable</small>':''; }
+  function quotaFreshness(a) { return a.quotaStale?`<small class="cr-stale">Cached reading${a.quotaAt?' · '+esc(new Date(a.quotaAt).toLocaleString()):''}${a.quotaError?`<span class="cr-stale-why" style="opacity:.7"> · ${esc(String(a.quotaError).slice(0,120))}</span>`:''}</small>`:a.quotaError?'<small class="cr-stale">Usage temporarily unavailable</small>':''; }
+  const liftedCell='<div class="cr-quota quota-missing"><small>5-hour: no limit</small></div>';
   function quotaCell(a,w,label) {
+    if(!w&&a.quota?.fiveHourLifted&&/^5[ -]hour/i.test(label))return liftedCell;
     if(!w)return `<div class="cr-quota quota-missing"><span class="quota-label">${esc(label)}</span><small>Not reported</small></div>`;
     const p=Math.max(0,Math.min(100,Math.floor(w.utilization*(a.provider==='codex'?100:1))));
     const date=w.resetsAt?new Date(typeof w.resetsAt==='number'?w.resetsAt*1000:w.resetsAt):null;
     if(date&&!isNaN(date)&&date.getTime()<=Date.now())return `<div class="cr-quota quota-missing"><span class="quota-label">${esc(label)}</span><strong>—</strong><small>Window reset · awaiting update</small></div>`;
     return `<div class="cr-quota"><div><span class="quota-label">${esc(label)}</span><strong>${p}%</strong></div><div class="cr-track ${p>=90?'high':''}" role="meter" aria-label="${esc(label)} used" aria-valuenow="${p}" aria-valuemin="0" aria-valuemax="100"><i style="width:${p}%"></i></div><small>${date&&!isNaN(date)?'Resets '+esc(date.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})):'Reset time not reported'}</small></div>`;
   }
-  function quota(a) {return quotaWindows(a).all.map(w=>quotaCell(a,w,w.label)).join('')+quotaFreshness(a);}
+  function quota(a) {const qw=quotaWindows(a);return (a.quota?.fiveHourLifted&&!qw.five?liftedCell:'')+qw.all.map(w=>quotaCell(a,w,w.label)).join('')+quotaFreshness(a);}
   function accountsByProvider(accounts) {
     const providerOrder={codex:0,claude:1};
     return [...accounts].sort((a,b)=>(providerOrder[a.provider]??99)-(providerOrder[b.provider]??99)||accountName(a).localeCompare(accountName(b),undefined,{numeric:true,sensitivity:'base'})||a.name.localeCompare(b.name));

@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { TokenExpiredError, UsageRateLimitedError, fetchUsage } from '../src/quota.js';
+import { TokenExpiredError, UsageRateLimitedError, UsageShapeError, fetchUsage } from '../src/quota.js';
 
 function configDirWithToken(token: string): string {
   const dir = mkdtempSync(join(tmpdir(), 'x056-cfg-'));
@@ -69,6 +69,58 @@ describe('fetchUsage', () => {
     const fakeFetch = (async () => new Response(JSON.stringify(body), { status: 200 })) as typeof fetch;
     const usage = await fetchUsage(dir, fakeFetch);
     expect('weeklyScoped' in usage).toBe(false);
+  });
+
+  // Real 200 body (trimmed) for an account whose 5-hour window Anthropic lifted.
+  const liftedBody = {
+    five_hour: null,
+    seven_day: { utilization: 0, resets_at: '2026-11-11T15:00:00+00:00', limit_dollars: null, used_dollars: null, remaining_dollars: null, locked_reason: null },
+    limits: [
+      { kind: 'weekly_all', group: 'weekly', percent: 0, severity: 'normal', resets_at: '2026-11-11T15:00:00+00:00', scope: null, is_active: true },
+      { kind: 'weekly_scoped', group: 'weekly', percent: 0, severity: 'normal', resets_at: '2026-11-11T15:00:00+00:00', scope: { model: { id: null, display_name: 'Fable' }, surface: null }, is_active: false },
+    ],
+    pace: null,
+    extra_usage: { is_enabled: false, utilization: null, user_disabled: true },
+  };
+  const serve = (body: unknown) => (async () => new Response(JSON.stringify(body), { status: 200 })) as typeof fetch;
+
+  it('five_hour: null is a lifted window, not a crash', async () => {
+    const usage = await fetchUsage(configDirWithToken('tok'), serve(liftedBody));
+    expect('fiveHour' in usage).toBe(false);
+    expect(usage.fiveHourLifted).toBe(true);
+    expect(usage.sevenDay).toEqual({ utilization: 0, resetsAt: '2026-11-11T15:00:00+00:00' });
+    expect(usage.weeklyScoped).toEqual([{ label: 'Fable', utilization: 0, resetsAt: '2026-11-11T15:00:00+00:00' }]);
+  });
+
+  it('a missing five_hour key is unknown: no window and no lifted marker', async () => {
+    const { five_hour: _omit, ...body } = liftedBody;
+    const usage = await fetchUsage(configDirWithToken('tok'), serve(body));
+    expect('fiveHour' in usage).toBe(false);
+    expect('fiveHourLifted' in usage).toBe(false);
+    expect(usage.sevenDay?.utilization).toBe(0);
+  });
+
+  it('never emits a window whose utilization is null', async () => {
+    const usage = await fetchUsage(configDirWithToken('tok'), serve({ ...liftedBody, five_hour: { utilization: null, resets_at: 'x' } }));
+    expect('fiveHour' in usage).toBe(false);
+    expect('fiveHourLifted' in usage).toBe(false);
+    expect(usage.sevenDay?.utilization).toBe(0);
+  });
+
+  it('falls back to the weekly_all limit when seven_day is null', async () => {
+    const usage = await fetchUsage(configDirWithToken('tok'), serve({
+      ...liftedBody,
+      seven_day: null,
+      limits: [{ ...liftedBody.limits[0], percent: 37 }, liftedBody.limits[1]],
+    }));
+    expect(usage.sevenDay).toEqual({ utilization: 37, resetsAt: '2026-11-11T15:00:00+00:00' });
+    expect(usage.fiveHourLifted).toBe(true);
+  });
+
+  it('throws UsageShapeError when a 200 body has no usable window at all', async () => {
+    const err = await fetchUsage(configDirWithToken('tok'), serve({ five_hour: { utilization: null }, something_else: 1 })).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UsageShapeError);
+    await expect(fetchUsage(configDirWithToken('tok'), serve(null))).rejects.toBeInstanceOf(UsageShapeError);
   });
 
   it('throws TokenExpiredError on 401', async () => {

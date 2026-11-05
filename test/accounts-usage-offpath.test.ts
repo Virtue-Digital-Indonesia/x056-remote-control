@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountRegistry } from '../src/accounts.js';
 import { getAdapter } from '../src/adapters/registry.js';
-import { TokenExpiredError } from '../src/quota.js';
+import { TokenExpiredError, UsageShapeError } from '../src/quota.js';
 import { clearFileMemo, parseFileByStat } from '../src/file-memo.js';
 import { clearCodexLiveUsage, noteCodexRateLimits } from '../src/codex-live-usage.js';
 import { CodexTransport } from '../src/persistent-codex.js';
@@ -112,6 +112,32 @@ describe('GET /api/accounts — usage off the request path', () => {
     await c.accounts(); await flush();
     expect(claudeSpy).toHaveBeenCalledTimes(2);
     now.mockRestore();
+  });
+
+  it('an unexpected usage shape backs off as long as an auth error', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'x056-offpath-'));
+    AccountRegistry.init(join(dir, 'accounts.json'), [{ name: 'a', configDir: signedIn(dir, 'a') }]);
+    claudeSpy = vi.spyOn(claude, 'fetchUsage' as never).mockRejectedValue(new UsageShapeError() as never);
+    const c = controller(dir);
+    const t0 = Date.now();
+    await c.accounts(); await flush();
+    hotCache.invalidate('accounts');
+    const row = ((await c.accounts()) as { quotaError?: string; quotaRetryAt?: number }[])[0];
+    expect(row.quotaError).toMatch(/unexpected shape/);
+    expect(row.quotaRetryAt! - t0).toBeGreaterThanOrEqual(QUOTA_AUTH_BACKOFF_MS - 1000);
+  });
+
+  it('a stale cached reading carries the last failure', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'x056-offpath-'));
+    AccountRegistry.init(join(dir, 'accounts.json'), [{ name: 'a', configDir: signedIn(dir, 'a') }]);
+    const at = Date.now() - 3 * 86_400_000;
+    writeFileSync(join(dir, 'quota-cache.json'), JSON.stringify({ a: { at, quota: { fiveHour: { utilization: 10 } } } }));
+    claudeSpy = vi.spyOn(claude, 'fetchUsage' as never).mockRejectedValue(new Error('usage endpoint returned 500') as never);
+    const c = controller(dir);
+    await c.accounts(); await flush();
+    hotCache.invalidate('accounts');
+    const row = ((await c.accounts()) as { quota: unknown; quotaAt?: number; quotaStale?: boolean; quotaError?: string }[])[0];
+    expect(row).toMatchObject({ quota: { fiveHour: { utilization: 10 } }, quotaAt: at, quotaStale: true, quotaError: 'usage endpoint returned 500' });
   });
 
   it('classifies auth errors, but not a probe timeout', () => {

@@ -14,6 +14,19 @@ describe('quota-aware account availability', () => {
     expect(quotaLimit('claude', reading({fiveHour:{utilization:100,resetsAt:now+100},weeklyScoped:[{utilization:100,resetsAt:now+900}]}),now)).toEqual({kind:'limited',until:now+100});
     expect(quotaLimit('claude', reading({fiveHour:{utilization:99},weeklyScoped:[{utilization:100,resetsAt:now+900}]}),now)).toBeNull();
   });
+  it('treats a lifted 5-hour window as eligible on its weekly number alone', () => {
+    const lifted=(u:number)=>reading({fiveHourLifted:true,sevenDay:{utilization:u,resetsAt:new Date((now+900)*1000).toISOString()}});
+    expect(quotaLimit('claude',lifted(40),now)).toBeNull();
+    expect(quotaLimit('claude',lifted(100),now)).toEqual({kind:'limited',until:now+900});
+    const dir=mkdtempSync(join(tmpdir(),'x056-lifted-'));
+    const registry=AccountRegistry.init(join(dir,'accounts.json'),[{name:'a',configDir:dir},{name:'b',configDir:dir}]);
+    registry.markOk('a');registry.markOk('b');registry.setRouting('claude','priority',['a','b']);
+    writeFileSync(join(dir,'quota-cache.json'),JSON.stringify({a:lifted(40)}));
+    expect(registry.explain(now,'claude').candidates.find(c=>c.name==='a')).toMatchObject({eligible:true});
+    expect(registry.peekActive(now,'claude')?.name).toBe('a');
+    writeFileSync(join(dir,'quota-cache.json'),JSON.stringify({a:lifted(100)}));
+    expect(registry.peekActive(now,'claude')?.name).toBe('b');
+  });
   it('expires cached exhausted windows, with a bounded cooldown when reset is missing', () => {
     expect(quotaLimit('codex',reading({windows:[{utilization:1,resetsAt:now}]}),now)).toBeNull();
     expect(quotaLimit('codex',reading({windows:[{utilization:1}]}),now)).toEqual({kind:'limited',until:now+300,estimated:true});

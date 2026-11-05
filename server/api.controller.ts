@@ -34,7 +34,7 @@ import type { Request, Response } from 'express';
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { AccountRegistry, ROUTING_STRATEGIES, type Account, type RoutingStrategy } from '../src/accounts.js';
-import { TokenExpiredError, UsageRateLimitedError } from '../src/quota.js';
+import { TokenExpiredError, UsageRateLimitedError, UsageShapeError } from '../src/quota.js';
 import { codexProcessLive, liveCodexUsage } from '../src/codex-live-usage.js';
 import { CODEGRAPH, CodegraphClient } from './codegraph.js';
 import { cleanMemorySource } from './memory-sources.js';
@@ -1790,7 +1790,9 @@ export class ApiController {
       // old it is.
       if (cached) {
         const stale = nowMs - cached.at >= quotaTtl(acct.provider) || nowMs < backoffUntil;
-        return { ...base, quota: cached.quota, quotaAt: cached.at, ...(stale ? { quotaStale: true } : {}), ...retry };
+        // The last failure rides along, so a reading stuck days old says why.
+        const failure = this.quotaFailure.get(acct.name);
+        return { ...base, quota: cached.quota, quotaAt: cached.at, ...(stale ? { quotaStale: true } : {}), ...(stale && failure ? { quotaError: failure.message } : {}), ...retry };
       }
       const failure = this.quotaFailure.get(acct.name);
       if (failure) return { ...base, quota: null, quotaError: failure.message, ...retry };
@@ -1834,7 +1836,8 @@ export class ApiController {
         this.quotaFailure.delete(name);
       }, (err: unknown) => {
         const auth = isUsageAuthError(err);
-        const backoffMs = err instanceof UsageRateLimitedError ? err.retryAfterMs : auth ? QUOTA_AUTH_BACKOFF_MS : 60_000;
+        // A body of an unknown shape will not change in a minute: back off as long as for auth.
+        const backoffMs = err instanceof UsageRateLimitedError ? err.retryAfterMs : auth || err instanceof UsageShapeError ? QUOTA_AUTH_BACKOFF_MS : 60_000;
         const retryAt = Date.now() + backoffMs;
         this.quotaBackoffUntil.set(name, retryAt);
         const message = err instanceof UsageRateLimitedError
