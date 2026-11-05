@@ -38,3 +38,14 @@ export function quotaLimit(provider: ProviderId, reading: QuotaReading | undefin
   limits.sort((a,b) => b.until-a.until);
   return limits.length ? { kind: 'limited', ...limits[0] } : null;
 }
+
+/** What a client should print for an account whose router verdict is neither
+ *  limited nor signed out. A stored `unknown` (never ran a turn) is usable to
+ *  the router; with a Claude usage reading in hand and no window exhausted it
+ *  reads as ok. With no reading it stays unknown ("Not checked"). */
+export function displayState<S extends { kind: string }>(provider: ProviderId, state: S, reading: QuotaReading | undefined): S | { kind: 'ok' } {
+  if (state.kind !== 'unknown' || provider !== 'claude' || !reading?.quota || typeof reading.quota !== 'object') return state;
+  const q = reading.quota as Record<string, unknown>;
+  const has = [q.fiveHour, q.sevenDay].some((w) => w && typeof w === 'object' && Number.isFinite((w as { utilization?: unknown }).utilization));
+  return has ? { kind: 'ok' } : state;
+}

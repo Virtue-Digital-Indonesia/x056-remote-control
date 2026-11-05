@@ -629,7 +629,16 @@ window.createControlRoom = function (engine) {
   function accountName(a) { return a ? a.label || (a.displayName !== a.name && a.displayName) || a.email || (a.provider==='codex'?'ChatGPT account':'Claude account') : 'Checking account…'; }
   function providerName(p) { return p==='codex'?'ChatGPT':'Claude'; }
   function effortName(effort) { return effort ? ({low:'Low',medium:'Medium',high:'High',xhigh:'Extra high',max:'Max',ultra:'Ultra'}[effort]||effort) : 'Auto effort'; }
-  function accountStatus(a) { return a.paused?'Paused':a.state?.kind==='unauthenticated'?'Needs login':accountQuotaLimited(a)||a.state?.kind==='limited'?'Limited':a.state?.kind==='ok'?'Available':'Not checked'; }
+  // The server's state is the router's own verdict (stored limit, exhausted
+  // window, credits policy, quota override), so the panel never re-derives it.
+  const limitDate=ms=>new Date(ms).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+  function limitNote(a) {
+    if(a.paused||a.state?.kind!=='limited')return '';
+    const u=a.state.until?a.state.until*1000:0;
+    if(!u)return 'Limit reached';
+    return a.state.estimated?'Limit reached · retrying after '+limitDate(u):'Limit reached · resets '+limitDate(u);
+  }
+  function accountStatus(a) { return a.paused?'Paused':a.state?.kind==='unauthenticated'?'Needs login':a.state?.kind==='limited'?'Limited':a.state?.kind==='ok'?'Available':'Not checked'; }
   function identity(a) { return `<span class="cr-account-avatar ${esc(a.provider)}">${a.provider==='codex'?'G':'C'}</span><span class="identity-copy"><strong>${esc(accountName(a))}</strong><small>${esc(a.email || providerName(a.provider))}</small></span>`; }
   // How much of an account's binding (fullest) usage window is used, as a level
   // the meter and the chip's dot share: ok < 50, mid 50-80, high > 80, limit
@@ -646,8 +655,8 @@ window.createControlRoom = function (engine) {
     const windows=(main.length?main:qw.all).filter(w=>{const r=resetOf(w);return r==null||r>now;});
     const bind=windows.reduce((m,w)=>!m||w.utilization>m.utilization?w:m,null);
     const at=t=>new Date(t).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})+(new Date(t).toDateString()===new Date().toDateString()?'':' '+new Date(t).toLocaleDateString(undefined,{month:'short',day:'numeric'}));
-    if(accountQuotaLimited(a)||a.state?.kind==='limited'){
-      const until=a.state?.kind==='limited'&&a.state.until?a.state.until*1000:bind?resetOf(bind):null;
+    if(a.state?.kind==='limited'){
+      const until=a.state.until?a.state.until*1000:bind?resetOf(bind):null;
       return {level:'limit',pct:100,text:'Limit reached'+(until&&until>now?' · resets '+at(until):'')};
     }
     if(!bind)return {level:'unknown',text:a.quotaError?'Usage temporarily unavailable':'Usage not checked'};
@@ -835,19 +844,8 @@ window.createControlRoom = function (engine) {
     } catch(e) {if(version!==requestVersion)return;analytics=null;analyticsError=e.message;renderAnalytics();}
   }
   function selectedAccounts() { return engine.state().accounts.filter(a=>!accountProvider||a.provider===accountProvider); }
-  const creditsCover=a=>{const q=a.quota||{};if(q.limitReachedType&&/depleted|spend_control/.test(q.limitReachedType))return false;if(q.credits)return q.credits.available===true;return a.provider==='claude';};
   const creditsAllowed=a=>!!routing?.policies?.[a.provider]?.allowCredits;
-  function accountQuotaLimited(a) {
-    if(a.quotaOverrideAt&&a.quotaAt<=a.quotaOverrideAt)return false;
-    if(creditsAllowed(a)&&creditsCover(a))return false;
-    const q=a.quota,windows=a.provider==='codex'?(q?.windows||[]):[q?.fiveHour,q?.sevenDay];
-    return windows.some(w=>{
-      if(!w||!Number.isFinite(w.utilization)||w.utilization<(a.provider==='codex'?1:100))return false;
-      const reset=typeof w.resetsAt==='number'?w.resetsAt*1000:Date.parse(w.resetsAt);
-      return Number.isFinite(reset)?reset>Date.now():Number.isFinite(a.quotaAt)&&Date.now()-a.quotaAt<300000;
-    });
-  }
-  function available(a) {return !a.paused&&!['limited','unauthenticated'].includes(a.state?.kind)&&!accountQuotaLimited(a);}
+  function available(a) {return !a.paused&&!['limited','unauthenticated'].includes(a.state?.kind);}
   function renderAnalytics() {
     if(!$('accountStats'))return;
     const accounts=selectedAccounts(), rows=analytics?.rows||[];
@@ -920,7 +918,7 @@ window.createControlRoom = function (engine) {
     if(!w)return `<div class="cr-quota quota-missing"><span class="quota-label">${esc(label)}</span><small>Not reported</small></div>`;
     const p=Math.max(0,Math.min(100,Math.floor(w.utilization*(a.provider==='codex'?100:1))));
     const date=w.resetsAt?new Date(typeof w.resetsAt==='number'?w.resetsAt*1000:w.resetsAt):null;
-    if(date&&!isNaN(date)&&date.getTime()<=Date.now())return `<div class="cr-quota quota-missing"><span class="quota-label">${esc(label)}</span><strong>—</strong><small>Window reset · awaiting update</small></div>`;
+    if(date&&!isNaN(date)&&date.getTime()<=Date.now())return `<div class="cr-quota quota-missing"><span class="quota-label">${esc(label)}</span><small>Window reset · awaiting update</small></div>`;
     return `<div class="cr-quota"><div><span class="quota-label">${esc(label)}</span><strong>${p}%</strong></div><div class="cr-track ${p>=90?'high':''}" role="meter" aria-label="${esc(label)} used" aria-valuenow="${p}" aria-valuemin="0" aria-valuemax="100"><i style="width:${p}%"></i></div><small>${date&&!isNaN(date)?'Resets '+esc(date.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})):'Reset time not reported'}</small></div>`;
   }
   function quota(a) {const qw=quotaWindows(a);return (a.quota?.fiveHourLifted&&!qw.five?liftedCell:'')+qw.all.map(w=>quotaCell(a,w,w.label)).join('')+quotaFreshness(a);}
@@ -933,7 +931,7 @@ window.createControlRoom = function (engine) {
     const list=accountsByProvider(selectedAccounts());$('accountCount').textContent=list.length;
     const html=`<div class="cr-account-table"><div class="cr-account-head"><span>Account</span><span>Availability</span><span>5-hour window</span><span>7-day window</span><span>Other limits</span><span class="sr-only">Actions</span></div>${list.map(a=>{
       const w=quotaWindows(a);
-      return `<article class="cr-account-row"><div><button class="cr-identity identity-button" data-manage="${esc(a.name)}">${identity(a)}</button>${quotaFreshness(a)}</div><div class="account-availability"><span class="cr-account-state ${available(a)?'ready':a.paused?'paused':a.state?.kind==='ok'||a.state?.kind==='limited'||a.state?.kind==='unauthenticated'||accountQuotaLimited(a)?'limited':'unknown'}">${esc(accountStatus(a))}</span>${creditBadge(a)}${a.nextUp&&available(a)?'<small class="next-badge">Next message</small>':''}</div>${quotaCell(a,w.five,'5-hour window')}${quotaCell(a,w.seven,'7-day window')}<div class="other-quotas">${w.other.length?quotaCell(a,w.other[0],w.other[0].label)+(w.other.length>1?`<button class="cr-text-button" data-manage="${esc(a.name)}">+${w.other.length-1} more limits</button>`:''):quotaCell(a,null,'Other limits')}</div><button class="cr-icon" data-account-menu="${esc(a.name)}" aria-label="Manage ${esc(accountName(a))}">${ic('more')}</button></article>`;
+      return `<article class="cr-account-row"><div><button class="cr-identity identity-button" data-manage="${esc(a.name)}">${identity(a)}</button>${quotaFreshness(a)}</div><div class="account-availability"><span class="cr-account-state ${available(a)?'ready':a.paused?'paused':a.state?.kind==='limited'||a.state?.kind==='unauthenticated'?'limited':'unknown'}">${esc(accountStatus(a))}</span>${limitNote(a)?`<small class="limit-note">${esc(limitNote(a))}</small>`:''}${creditBadge(a)}${a.nextUp&&available(a)?'<small class="next-badge">Next message</small>':''}</div>${quotaCell(a,w.five,'5-hour window')}${quotaCell(a,w.seven,'7-day window')}<div class="other-quotas">${w.other.length?quotaCell(a,w.other[0],w.other[0].label)+(w.other.length>1?`<button class="cr-text-button" data-manage="${esc(a.name)}">+${w.other.length-1} more limits</button>`:''):quotaCell(a,null,'Other limits')}</div><button class="cr-icon" data-account-menu="${esc(a.name)}" aria-label="Manage ${esc(accountName(a))}">${ic('more')}</button></article>`;
     }).join('')||'<div class="cr-empty">No accounts connected. Add an account to get started.</div>'}</div>`;
     if(html!==accountSignature){
       accountSignature=html;$('accountRows').innerHTML=html;
@@ -971,7 +969,7 @@ window.createControlRoom = function (engine) {
     if(!a)return;
     const d=document.createElement('dialog');d.className='cr-dialog';d.id='accountDetail';d.setAttribute('aria-label','Account details');
     const rows=(analytics?.rows||[]).filter(r=>r.account===a.name),reports=rows.reduce((n,r)=>n+r.reported,0);
-    d.innerHTML=`<header><h2>Account details</h2><button class="cr-icon" data-close aria-label="Close account details">${ic('x')}</button></header><div class="cr-identity detail-identity">${identity(a)}</div><form id="accountNameForm"><label for="accountLabel">Account name</label><div class="name-edit"><input id="accountLabel" value="${esc(a.label||'')}" placeholder="${esc(accountName(a))}" maxlength="80"><button class="cr-secondary">Save</button></div><small class="cr-note">Leave empty to use the name from your provider.</small><div id="accountNameStatus" class="cr-note" role="status"></div></form><h3>Usage limits</h3><div class="detail-quotas">${quota(a)||'<p>No usage limits reported.</p>'}</div><p>${analytics?rows.reduce((n,r)=>n+r.attempts,0)+' recorded attempts · '+(reports?compact(rows.reduce((n,r)=>n+totalTokens(r),0))+' reported tokens':'No token reports')+' in the selected period.':'Activity for this period is unavailable.'}</p><div class="cr-dialog-actions"><button class="cr-secondary" data-pause>${a.paused?'Resume account':'Pause account'}</button><button class="cr-secondary" data-next ${!available(a)||a.nextUp?'disabled':''}>${a.nextUp?'Next message':'Use for next message'}</button><button class="cr-secondary" data-action="login">Sign in again</button></div><p>Pausing excludes this account from future attempts. Running conversations continue.</p><details class="account-advanced"><summary>Connection details & advanced controls</summary><p>Connection ID: <code>${esc(a.name)}</code> · ${providerName(a.provider)}</p><div class="cr-dialog-actions">${a.state?.kind==='limited'&&!a.paused?'<button class="cr-secondary" data-action="force">Override reported limit</button>':''}${a.provider==='claude'?'<button class="cr-secondary" data-action="consent">Grant design access</button><button class="cr-secondary" data-action="design">Claude Design login</button>':''}<button class="cr-secondary danger" data-action="remove">Remove account</button></div></details>`;
+    d.innerHTML=`<header><h2>Account details</h2><button class="cr-icon" data-close aria-label="Close account details">${ic('x')}</button></header><div class="cr-identity detail-identity">${identity(a)}</div><form id="accountNameForm"><label for="accountLabel">Account name</label><div class="name-edit"><input id="accountLabel" value="${esc(a.label||'')}" placeholder="${esc(accountName(a))}" maxlength="80"><button class="cr-secondary">Save</button></div><small class="cr-note">Leave empty to use the name from your provider.</small><div id="accountNameStatus" class="cr-note" role="status"></div></form><h3>Usage limits</h3><p class="detail-status"><span class="cr-account-state ${available(a)?'ready':a.paused?'paused':a.state?.kind==='limited'||a.state?.kind==='unauthenticated'?'limited':'unknown'}">${esc(accountStatus(a))}</span>${limitNote(a)?` <span class="limit-note">${esc(limitNote(a))}</span>`:''}</p><div class="detail-quotas">${quota(a)||'<p>No usage limits reported.</p>'}</div><p>${analytics?rows.reduce((n,r)=>n+r.attempts,0)+' recorded attempts · '+(reports?compact(rows.reduce((n,r)=>n+totalTokens(r),0))+' reported tokens':'No token reports')+' in the selected period.':'Activity for this period is unavailable.'}</p><div class="cr-dialog-actions"><button class="cr-secondary" data-pause>${a.paused?'Resume account':'Pause account'}</button><button class="cr-secondary" data-next ${!available(a)||a.nextUp?'disabled':''}>${a.nextUp?'Next message':'Use for next message'}</button><button class="cr-secondary" data-action="login">Sign in again</button></div><p>Pausing excludes this account from future attempts. Running conversations continue.</p><details class="account-advanced"><summary>Connection details & advanced controls</summary><p>Connection ID: <code>${esc(a.name)}</code> · ${providerName(a.provider)}</p><div class="cr-dialog-actions">${a.state?.kind==='limited'&&!a.paused?'<button class="cr-secondary" data-action="force">Override reported limit</button>':''}${a.provider==='claude'?'<button class="cr-secondary" data-action="consent">Grant design access</button><button class="cr-secondary" data-action="design">Claude Design login</button>':''}<button class="cr-secondary danger" data-action="remove">Remove account</button></div></details>`;
     document.body.append(d);d.showModal();d.addEventListener('close',()=>d.remove());d.querySelector('[data-close]').onclick=()=>d.close();
     d.querySelector('[data-pause]').onclick=async e=>{if(await mutate(e.target,'/api/accounts/paused',{name:a.name,paused:!a.paused},a.paused?'Account resumed.':'Account paused.'))d.close();};
     d.querySelector('[data-next]').onclick=e=>mutate(e.target,'/api/accounts/active',{name:a.name},'Next account updated.');

@@ -10,6 +10,7 @@ import { transcriptIndex } from '../src/adapters/subagents.js';
 import { SseWriter, sseFrame } from './sse.js';
 import { ArtifactStore } from './workspace-store.js';
 import { accountHealth } from './routing-health.js';
+import { displayState } from '../src/account-availability.js';
 import { DeliveryStore, type DeliveryReceipt } from './workspace-store.js';
 import { ConversationActivity } from './conversation-activity.js';
 import { rolloutHeads } from '../src/adapters/codex.js';
@@ -1803,7 +1804,7 @@ export class ApiController {
     const quotaReadings = Object.fromEntries(this.quotaCache);
     const next = new Map(providers.map(p => [p, registry.peekActive(nowSec, p, this.manager.accountLoads(), { quotaReadings })?.name]));
     return rows.map(row => ({ ...row,
-      state: row.state.kind === 'unauthenticated' ? row.state : registry.effectiveState(row.name, nowSec, quotaReadings),
+      state: row.state.kind === 'unauthenticated' ? row.state : displayState(row.provider, registry.effectiveState(row.name, nowSec, quotaReadings), quotaReadings[row.name]),
       nextUp: row.state.kind !== 'unauthenticated' && row.name === next.get(row.provider),
     }));
   }
