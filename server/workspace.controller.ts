@@ -4,7 +4,7 @@ import type { Response } from 'express';
 import { join, basename, resolve } from 'node:path';
 import { SessionManager } from './manager.js';
 import { STATE_DIR } from './api.controller.js';
-import { ArtifactStore, artifactFailureReason, readState, writeState } from './workspace-store.js';
+import { ARTIFACT_PAGE_MAX, ArtifactStore, artifactFailureReason, readState, writeState } from './workspace-store.js';
 interface PendingImage {
   firstSeen: number;
   attempts: number;
@@ -162,9 +162,27 @@ export class WorkspaceController {
     return all;
   }
   @Get('artifacts') list(@Query('projectId') pid?: string, @Query('sessionId') sid?: string) {
-    return this.artifacts
-      .list()
-      .filter((x) => (!pid || x.projectId === pid) && (!sid || x.sessionId === sid));
+    return this.artifacts.list({ projectId: pid || undefined, sessionId: sid || undefined });
+  }
+  /** One row per conversation with artifacts, newest activity first. */
+  @Get('artifacts/agents') artifactAgents(@Query('projectId') pid?: string) {
+    return { agents: this.artifacts.agents({ projectId: pid || undefined }), counts: this.artifacts.kindCounts({ projectId: pid || undefined }) };
+  }
+  /** Keyset-paged, filtered artifacts (the list route above stays a bare array).
+   *  Kind counts ride on the first page only. */
+  @Get('artifacts/page') artifactPage(
+    @Query('projectId') pid?: string,
+    @Query('sessionId') sid?: string,
+    @Query('kind') kind?: string,
+    @Query('q') q?: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+  ) {
+    // One kind, or several comma-separated (the Results popover leaves files out).
+    if (kind && !kind.split(',').every((k) => ['image', 'file', 'preview', 'test'].includes(k))) throw new BadRequestException('Unknown kind');
+    const scope = { projectId: pid || undefined, sessionId: sid || undefined };
+    const page = this.artifacts.page({ ...scope, kind: kind || undefined, q, cursor: cursor ? Number(cursor) : undefined, limit: limit ? Number(limit) : undefined });
+    return cursor ? page : { ...page, counts: this.artifacts.kindCounts(scope) };
   }
   @Post('artifacts') add(
     @Body()
@@ -229,9 +247,11 @@ export class WorkspaceController {
     }
   }
   @Post('artifacts/scan') scan(@Body() body: { projectId: string; sessionId: string }) {
-    return this.scanReport(body).items;
+    return this.scanReport(body, true).items;
   }
-  @Post('artifacts/scan-report') scanReport(@Body() body: { projectId: string; sessionId: string }) {
+  /** `items` is the conversation's newest page unless `full` (the legacy scan
+   *  route): a conversation can hold thousands, and the panel pages them. */
+  @Post('artifacts/scan-report') scanReport(@Body() body: { projectId: string; sessionId: string }, full = false) {
     this.validate(body.projectId, body.sessionId);
     const { adapter, providerSessionId, configDirs } = this.manager.historyContext(
       body.projectId,
@@ -275,7 +295,9 @@ export class WorkspaceController {
       before = page.cursor;
     }
     return {
-      items: this.list(body.projectId, body.sessionId),
+      items: full
+        ? this.list(body.projectId, body.sessionId)
+        : this.artifacts.page({ projectId: body.projectId, sessionId: body.sessionId, limit: ARTIFACT_PAGE_MAX }).items,
       warnings: [...warnings].map(([path, reason]) => ({ path, reason })),
       scanned,
       truncated: !done,
@@ -283,7 +305,7 @@ export class WorkspaceController {
   }
   /** Read retained bytes only; never fetch preview URLs or arbitrary paths. */
   @Get('artifact-content') content(@Query('id') id: string) {
-    const artifact = this.artifacts.list().find(item => item.id === id);
+    const artifact = this.artifacts.get(id);
     if (!artifact) throw new BadRequestException('Artifact not found');
     const found = this.artifacts.fileFor(id);
     if (!found) return { artifact, truncated: false, note: artifact.file ? 'Retained file is unavailable.' : 'This artifact has no file content.' };

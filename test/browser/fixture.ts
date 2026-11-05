@@ -7,6 +7,8 @@ import { keyFingerprint } from '../../server/webauthn.js';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
+import { gatewayDb, putArtifact, transaction } from '../../server/gateway-db.js';
 import { createApp } from '../../server/main.js';
 import { SessionManager } from '../../server/manager.js';
 import { ChatCapabilities } from '../../server/chat-capabilities.js';
@@ -108,6 +110,38 @@ if(process.env.X056_TEST_STORAGE==='volumes'){
   mkdirSync(join(d,'manifests'),{recursive:true});
   writeFileSync(join(d,'manifests','run-fixture-volumes.json'),JSON.stringify({id:'run-fixture-volumes',createdAt:Date.now(),expiresAt:Date.now()+7*86400000,runId:'run-fixture-volumes',digest:'fixture',items,protected:[],auto:[],notes:[],truncated:false}));
   writeFileSync(join(d,'state.json'),JSON.stringify({currentManifest:'run-fixture-volumes'}));
+}
+// X056_TEST_ARTIFACTS=N: N artifacts (about 80% images backed by real PNGs) spread over every
+// fixture conversation, for the artifact page's paging and lazy-loading checks.
+if (process.env.X056_TEST_ARTIFACTS) {
+  const total = Math.max(1, Number(process.env.X056_TEST_ARTIFACTS) || 0);
+  const crc = (buf: Buffer) => { let c, crcv = 0xffffffff; for (const b of buf) { c = (crcv ^ b) & 0xff; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crcv = (crcv >>> 8) ^ c; } return (crcv ^ 0xffffffff) >>> 0; };
+  const chunk = (type: string, data: Buffer) => { const head = Buffer.alloc(8); head.writeUInt32BE(data.length, 0); head.write(type, 4); const tail = Buffer.alloc(4); tail.writeUInt32BE(crc(Buffer.concat([Buffer.from(type), data])), 0); return Buffer.concat([head, data, tail]); };
+  const png = (w: number, h: number, hue: number) => {
+    const raw = Buffer.alloc((w * 3 + 1) * h);
+    for (let y = 0; y < h; y++) { raw[y * (w * 3 + 1)] = 0; for (let x = 0; x < w; x++) { const o = y * (w * 3 + 1) + 1 + x * 3, bar = y < 36 ? 40 : 0; raw[o] = Math.min(255, 200 - (hue * 23) % 120 + (x * 40) / w + bar); raw[o + 1] = Math.min(255, 220 - (hue * 41) % 130 + (y * 30) / h); raw[o + 2] = (150 + hue * 37) % 255; } }
+    const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+    return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+  };
+  mkdirSync(join(state, 'artifacts'), { recursive: true });
+  const blobs: { file: string; size: number }[] = [];
+  for (let hue = 0; hue < 8; hue++) { const bytes = png(640, 400, hue), file = createHash('sha256').update(bytes).digest('hex') + '.png'; writeFileSync(join(state, 'artifacts', file), bytes); blobs.push({ file, size: bytes.length }); }
+  const convs = projects.list().flatMap((x) => (projects.get(x.id)?.conversations || []).map((c) => ({ projectId: x.id, sessionId: c.sessionId })));
+  const subjects = ['Checkout page', 'Login form', 'Dashboard', 'Settings panel', 'Invoice PDF', 'Search results', 'Onboarding step', 'Mobile menu', 'Pricing table', 'Error state'];
+  const db = gatewayDb(state);
+  transaction(db, () => {
+    for (let i = 0; i < total; i++) {
+      // Older conversations first, so the last few conversations hold the newest rows.
+      const c = convs[Math.min(convs.length - 1, Math.floor((i / total) * convs.length))], k = i % 10, subject = subjects[i % subjects.length];
+      const kind = k < 8 ? 'image' : k === 8 ? (i % 20 === 8 ? 'preview' : 'file') : 'test', blob = blobs[i % blobs.length];
+      const row: Record<string, unknown> = { id: 'seed-' + i, projectId: c.projectId, sessionId: c.sessionId, title: kind === 'image' ? subject + ' ' + (i % 2 ? 'mobile' : 'desktop') + ' #' + i : kind === 'file' ? 'report-' + i + '.pdf' : kind === 'preview' ? 'Preview ' + i : 'Unit tests ' + i, kind, at: new Date(Date.now() - (total - i) * 8 * 60_000).toISOString(), source: 'response' };
+      if (kind === 'image') Object.assign(row, { file: blob.file, original: '/tmp/seed/' + i + '.png', mime: 'image/png', size: blob.size });
+      else if (kind === 'file') Object.assign(row, { file: blob.file, original: '/tmp/seed/report-' + i + '.pdf', mime: 'application/pdf', size: blob.size });
+      else if (kind === 'preview') row.url = 'https://example.test/preview/' + i;
+      else Object.assign(row, { summary: 'Tests: ' + (20 + (i % 9)) + ' passed', status: i % 30 === 29 ? 'failed' : 'passed' });
+      putArtifact(db, row);
+    }
+  });
 }
 const app=await createApp({token:'browser-fixture-token-0123456789',storage:{containerCaches:false,dind:false,processes:()=>[],mounts:()=>[]},stateDir:state,workspaceRoot:dir,claudePath:fake,panelPath:join(pub,'panel.html'),titleGenerator:async input=>{await new Promise(r=>setTimeout(r,300));return /keyboard/i.test(input.prompt)?'Keyboard navigation improvements':'Website layout improvements';}});
 if(process.env.X056_TEST_CHAT)app.get(SessionManager).setChatCapabilities(new ChatCapabilities(state,()=>registry.list(),undefined as never,undefined as never,undefined,async account=>({account:account.name,errors:[],capabilities:[{key:'skill:rc-documents',name:'rc-documents',kind:'skill',state:'ready',fingerprint:'fixture-v1',invocation:'/rc-documents'},{key:'mcp:x056',name:'x056',kind:'mcp',state:'ready',fingerprint:'chat-files-v1'},{key:'plugin:fixture',name:'Fixture plugin',kind:'plugin',state:account.name==='backup'?'authorization-needed':'ready'}]})));

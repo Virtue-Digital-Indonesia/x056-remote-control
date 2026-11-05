@@ -51,6 +51,8 @@ const base = process.argv[2] || 'http://127.0.0.1:8767';
   const page = await context.newPage(),
     errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  const requests = [];
+  page.on('request', (r) => { if (r.url().includes('/api/workspace/artifact')) requests.push(r.url().replace(base, '')); });
   await page.goto(base);
   await page.locator('.cr-task').filter({ hasText: project.conversations[0].title }).first().click();
   await page.locator('#chatResults').click();
@@ -80,6 +82,10 @@ const base = process.argv[2] || 'http://127.0.0.1:8767';
     ),
   );
   assert.deepEqual(errors, []);
+  // Both views read the paged route; neither downloads the whole library or a conversation's whole list.
+  assert.ok(requests.some((u) => u.includes('/artifacts/page?') && u.includes('sessionId=')), 'Results popover pages its conversation');
+  assert.ok(requests.some((u) => u.includes('/artifacts/page?') && !u.includes('sessionId=')), 'Artifact library pages the library');
+  assert.equal(requests.filter((u) => /\/api\/workspace\/artifacts(\?|$)/.test(u)).length, 0, 'no unpaged list request: ' + requests.join(', '));
   console.log(
     'Conversation PNG scan, missing-file feedback, retained image viewer and artifact library thumbnails passed.',
   );

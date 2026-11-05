@@ -9,7 +9,7 @@ window.createProjectWorkspace = function(engine, room, chat, spaces) {
   for(const [url] of settingsSections)globals[url]='preferences';
   const aliases={'/dashboard':'/accounts','/queue':'/activity/queue','/automations':'/activity/automations','/artifacts':'/activity/outputs'};
   const canonical=p=>aliases[p]||(/^\/settings\//.test(p)&&!settingsRoute(p)?'/settings':p);
-  const labels={'/':'Home','/home':'Home','/activity':'Activity','/activity/queue':'Activity / Queued messages','/activity/automations':'Activity / Automations','/activity/outputs':'Activity / Outputs','/accounts':'Accounts & tools','/accounts/tools':'Accounts & tools / Tools','/memory':'Workspace memory','/settings':'Settings','/work/unassigned':'Unassigned Work','/bot':'Bot'};
+  const labels={'/':'Home','/home':'Home','/activity':'Activity','/activity/queue':'Activity / Queued messages','/activity/automations':'Activity / Automations','/activity/outputs':'Activity / Artifacts','/accounts':'Accounts & tools','/accounts/tools':'Accounts & tools / Tools','/memory':'Workspace memory','/settings':'Settings','/work/unassigned':'Unassigned Work','/bot':'Bot'};
   for(const [url,name] of settingsSections)if(url!=='/settings')labels[url]='Settings / '+name;
   const settingsRoute=p=>settingsSections.some(([url])=>url===p);
   const sectionOf=p=>(settingsSections.find(([url])=>url===p)||settingsSections[0])[2];
@@ -45,7 +45,7 @@ window.createProjectWorkspace = function(engine, room, chat, spaces) {
     const pathname=location.pathname;
     paintBot();
     const botOpen=pathname==='/bot'||engine.state().projects.some(p=>p.bot&&pathname==='/chat/'+encodeURIComponent(p.id));
-    document.querySelectorAll('[data-global-destination]').forEach(a=>{const href=a.getAttribute('href'),selected=href==='/bot'&&botOpen||href===pathname||(pathname==='/'&&href==='/home')||(['/activity','/accounts'].includes(href)&&pathname.startsWith(href+'/'));if(selected)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
+    document.querySelectorAll('[data-global-destination]').forEach(a=>{const href=a.getAttribute('href'),selected=href==='/bot'&&botOpen||href===pathname||(pathname==='/'&&href==='/home')||(['/activity','/accounts'].includes(href)&&pathname.startsWith(href+'/')&&!(href==='/activity'&&pathname==='/activity/outputs'));if(selected)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
     const p=projects.find(p=>p.id===current.id);
     const name=p?.name||(pathname==='/bot'?chat.botStatus().name:labels[pathname])||(pathname==='/projects'?'All Projects':pathname.startsWith('/chat')?'Chat':pathname.startsWith('/work')?'Work':'Workspace');
     const crumbs=link('/home','Workspace')+SEP+(p?link('/projects/'+encodeURIComponent(p.id)+'/overview',esc(name))+SEP+`<span>${esc(current.tab[0].toUpperCase()+current.tab.slice(1))}</span>`:`<span>${esc(name)}</span>`);
@@ -59,7 +59,7 @@ window.createProjectWorkspace = function(engine, room, chat, spaces) {
     $('menuBtn').setAttribute('aria-controls','crProjectNav');
     $('menuBtn').setAttribute('aria-label','Open workspace navigation');
     const isGlobal=handles(pathname),home=['/','/home'].includes(pathname),activity=pathname==='/activity'||pathname.startsWith('/activity/');
-    const activityViews=[['/activity','Conversations'],['/activity/queue','Queued messages'],['/activity/automations','Automations'],['/activity/outputs','Outputs']];
+    const activityViews=[['/activity','Conversations'],['/activity/queue','Queued messages'],['/activity/automations','Automations'],['/activity/outputs','Artifacts']];
     viewNav($('crBoard'),activity?activityViews:[['/home','Recent'],['/chat','All Chats'],['/work/unassigned','Unassigned Work'],['/work','Work repositories']],'Conversation views');
     $('crBoard').querySelector('.workspace-view-nav').hidden=!home&&!activity&&pathname!=='/work/unassigned';
     $('crStats').hidden=home;
@@ -96,7 +96,7 @@ window.createProjectWorkspace = function(engine, room, chat, spaces) {
     nav.insertAdjacentHTML('afterbegin','<button id="workspaceNavClose" class="cr-icon" aria-label="Close workspace navigation">'+icon('x')+'</button>');
     $('workspaceNavClose').onclick=()=>{closeDrawer();focusNavigation();};
     $('workspaceSearch').onclick=()=>$('searchChatsBtn').click();
-    const destinations=[['crHomeTab','/home','Home','home'],['crSpacesTab','/projects','All Projects','folder'],['workspaceBot','/bot','Bot','bot'],['workspaceActivity','/activity','Activity','activity'],['crAccountsTab','/accounts','Accounts & tools','user'],['crMemoryTab','/memory','Workspace memory','snippet'],['sidebarSettings','/settings','Settings','gear']];
+    const destinations=[['crHomeTab','/home','Home','home'],['crSpacesTab','/projects','All Projects','folder'],['workspaceBot','/bot','Bot','bot'],['workspaceActivity','/activity','Activity','activity'],['workspaceArtifacts','/activity/outputs','Artifacts','file'],['crAccountsTab','/accounts','Accounts & tools','user'],['crMemoryTab','/memory','Workspace memory','snippet'],['sidebarSettings','/settings','Settings','gear']];
     const bottom=document.createElement('nav');bottom.className='cr-primary-nav workspace-global-nav';bottom.setAttribute('aria-label','Workspace tools');nav.append(bottom);
     for(const [id,url,label,ic] of destinations){let a=document.createElement('a');a.id=id;a.href=url;a.dataset.workspaceLink='';a.dataset.globalDestination='';a.innerHTML=icon(ic)+'<span'+(id==='workspaceBot'?' class="ws-bot-name"':'')+'>'+label+'</span>';const old=$(id);if(old)old.replaceWith(a);(url==='/home'||url==='/projects'||url==='/bot'?primary:bottom).append(a);}
     // The same animated orb as the Bot header, with a compact copy in the

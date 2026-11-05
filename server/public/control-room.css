@@ -367,3 +367,51 @@ dialog.modern-prompt:has(.action-detail){width:min(840px,calc(100vw - 32px))}
 
 /* A long-press opens the conversation menu on touch; without this iOS shows its own link preview instead. */
 [data-conv-project],.cr-task,.stage-conversation,.running-conversation{-webkit-touch-callout:none}
+/* Artifact library: an agents column beside a paged grid. Work tool, no decoration. */
+#crArtifacts{max-width:none}
+.art-layout{display:grid;grid-template-columns:minmax(260px,320px) minmax(0,1fr);gap:28px;align-items:start}
+.art-agents{position:sticky;top:0;display:flex;flex-direction:column;gap:10px;min-width:0;max-height:calc(100dvh - 280px)}
+.art-agents .cr-search{max-width:none;margin:0}
+.art-agents .cr-search input{width:100%}
+.art-agent-list{display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;padding-right:2px}
+.art-agent{display:flex;flex-direction:column;gap:3px;align-items:flex-start;text-align:left;width:100%;padding:9px 11px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--text);min-width:0}
+.art-agent:hover{background:var(--surface-2)}
+.art-agent[aria-pressed=true]{background:var(--surface-2);border-color:var(--border-strong)}
+.art-agent strong{font-size:12px;font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.art-agent small{font-size:11px;color:var(--muted);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.art-note{margin:6px 11px;font-size:11px;color:var(--muted);line-height:1.5}
+.art-note.art-error{color:var(--err)}
+.art-main{min-width:0}
+.art-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.art-toolbar .cr-search{margin:0;flex:1 1 240px;max-width:360px}
+.art-toolbar .cr-search input{width:100%}
+.art-toolbar .cr-tabs{flex:none;flex-wrap:wrap}
+.art-toolbar .cr-tabs button{border:1px solid var(--border);display:inline-flex;align-items:center;gap:7px}
+.art-toolbar .cr-tabs .selected{border-color:var(--border-strong)}
+.art-count{font-size:11px;color:var(--faint);font-variant-numeric:tabular-nums}
+.art-pick{display:none;flex:1 1 100%;min-width:0}
+.art-pick span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.art-pick select{width:100%;border:1px solid var(--border);background:var(--bg);color:var(--text);border-radius:9px;padding:10px 12px;font:inherit;font-size:16px;min-width:0;text-overflow:ellipsis}
+.art-summary{margin:14px 0 0;font-size:12px;color:var(--muted);min-height:1.4em}
+#crArtifacts .artifact-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:16px;margin-top:14px;align-items:start}
+#crArtifacts .artifact-copy,.results-dialog .artifact-copy{padding:14px;gap:7px}
+.artifact-grid>.cr-empty{grid-column:1/-1}
+.art-more{display:flex;justify-content:center;padding:22px 0 6px}
+.art-more button[hidden]{display:none}
+.art-error{display:flex;align-items:center;gap:12px;justify-content:center;flex-wrap:wrap}
+.artifact-copy .artifact-where{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.art-kind{font-weight:600;color:var(--text)}
+.artifact-actions .cr-text-button,.artifact-actions .cr-secondary{border:1px solid var(--border);border-radius:8px;padding:5px 10px;color:var(--text);text-decoration:none;font-size:11px;font-weight:400;min-height:30px;background:var(--bg)}
+.artifact-actions .cr-text-button:hover,.artifact-actions .cr-secondary:hover{background:var(--surface-2)}
+.artifact-image{position:relative;cursor:pointer}
+.artifact-image:not([data-state=ready]) img{visibility:hidden}
+.artifact-image[data-state=failed]::after{content:'Preview unavailable';position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--muted)}
+@media(max-width:850px){
+  .art-layout{grid-template-columns:minmax(0,1fr);gap:14px}
+  .art-agents{display:none}
+  .art-pick{display:block}
+  .art-toolbar .cr-search{flex-basis:100%;max-width:none}
+  .art-toolbar .cr-tabs{width:100%;flex-wrap:wrap}
+  .art-toolbar .cr-tabs button{padding:6px 8px;gap:5px}
+}
+@media(max-width:650px){#crArtifacts .artifact-grid{grid-template-columns:minmax(0,1fr)}}

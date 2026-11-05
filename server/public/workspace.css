@@ -213,3 +213,6 @@ body.rc-workspace-ready :is(a,button):focus-visible{outline:2px solid var(--acce
 .workspace-bot-button>.bot-ind[data-kind=fyi]{top:3px;left:28px}
 @media(max-width:650px){.workspace-bot-button>.bot-ind{left:25px}.workspace-bot-button>.bot-ind[data-kind=fyi]{left:27px}}
 body.workspace-sidebar-collapsed #workspaceBot>.bot-ind{position:absolute;top:4px;right:6px;margin:0}
+/* The artifact page uses the whole content width (the other pages centre at 1300px). */
+body.rc-workspace-ready #crWorkspace>#crArtifacts.cr-page{padding:28px 32px 56px;max-width:none}
+@media(max-width:850px){body.rc-workspace-ready #crWorkspace>#crArtifacts.cr-page{padding:22px 16px 40px}}
