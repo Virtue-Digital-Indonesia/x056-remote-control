@@ -72,8 +72,11 @@ async function main(): Promise<number> {
         // convention of the fixed windows; the provider-shaped `windows` use a
         // 0–1 fraction, hence the different scaling below.
         const scoped = (u.weeklyScoped ?? []).map((w) => ` · ${w.label} ${w.utilization}%`).join('');
-        quota = u.fiveHour && u.sevenDay
-          ? `5h ${u.fiveHour.utilization}% (resets ${u.fiveHour.resetsAt}) · 7d ${u.sevenDay.utilization}%${scoped}`
+        const five = u.fiveHour
+          ? `5h ${u.fiveHour.utilization}% (resets ${u.fiveHour.resetsAt})`
+          : u.fiveHourLifted ? '5h no limit' : '';
+        quota = five && u.sevenDay
+          ? `${five} · 7d ${u.sevenDay.utilization}%${scoped}`
           : (u.windows ?? []).map((w) => `${w.label} ${Math.round(w.utilization * 100)}%`).join(' · ');
       } catch (err) {
         quota = `quota: unavailable (${(err as Error).message})`;
