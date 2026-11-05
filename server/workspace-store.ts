@@ -36,6 +36,25 @@ export interface Artifact {
    *  `original` and `size` it lets add() reuse the row without re-hashing. */
   mtimeMs?: number;
 }
+export const ARTIFACT_PAGE_DEFAULT = 48;
+export const ARTIFACT_PAGE_MAX = 100;
+/** `sessionId` value that selects project-level artifacts (no conversation). */
+export const ARTIFACT_NO_SESSION = '_none';
+export interface ArtifactAgent {
+  projectId: string;
+  sessionId: string;
+  count: number;
+  latestSeq: number;
+  latestAt: string;
+  latestKind: string;
+  latestTitle: string;
+}
+export interface ArtifactPage {
+  items: Artifact[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  total: number | null;
+}
 /** add() refused the file for good (location, hidden or credential-like name,
  *  type, size): retrying it cannot succeed. ENOENT stays the fs error. */
 export class ArtifactRejectedError extends Error {
@@ -101,8 +120,87 @@ export class ArtifactStore {
   private save(item: Artifact): void {
     putArtifact(gatewayDb(this.state), item as unknown as Record<string, unknown>);
   }
-  list(): Artifact[] {
-    return this.select('removed=0');
+  list(filter: { projectId?: string; sessionId?: string } = {}): Artifact[] {
+    const { where, params } = this.scope(filter);
+    return this.select(where, ...(params as string[]));
+  }
+  /** One live (not removed) artifact by id: a primary-key lookup, not a scan. */
+  get(id: string): Artifact | undefined {
+    return this.select('id=? AND removed=0', id)[0];
+  }
+  /** One row per conversation that has artifacts, newest activity first. Reads
+   *  the covering index for counts and only parses the JSON of each group's
+   *  latest row, so 25k artifacts cost a few ms rather than a full parse. */
+  agents(filter: { projectId?: string } = {}): ArtifactAgent[] {
+    const db = gatewayDb(this.state);
+    const where = filter.projectId ? 'removed=0 AND project_id=?' : 'removed=0';
+    const params = filter.projectId ? [filter.projectId] : [];
+    const groups = db
+      .prepare(
+        `SELECT project_id, session_id, count(*) AS n, max(seq) AS latest FROM artifacts WHERE ${where} GROUP BY project_id, session_id ORDER BY latest DESC`,
+      )
+      .all(...params);
+    const latest = db.prepare(
+      `SELECT json_extract(data,'$.title') AS title, kind, created_at FROM artifacts WHERE seq=?`,
+    );
+    return groups.map((g) => {
+      const row = latest.get(Number(g.latest)) ?? {};
+      return {
+        projectId: (g.project_id as string | null) ?? '',
+        sessionId: (g.session_id as string | null) ?? '',
+        count: Number(g.n),
+        latestSeq: Number(g.latest),
+        latestAt: (row.created_at as string | null) ?? '',
+        latestKind: (row.kind as string | null) ?? '',
+        latestTitle: (row.title as string | null) ?? '',
+      };
+    });
+  }
+  /** Live artifact counts by kind, for the filter pills. Index-only. */
+  kindCounts(filter: { projectId?: string; sessionId?: string } = {}): Record<string, number> {
+    const { where, params } = this.scope(filter);
+    const out: Record<string, number> = {};
+    for (const r of gatewayDb(this.state)
+      .prepare(`SELECT kind, count(*) AS n FROM artifacts WHERE ${where} GROUP BY kind`)
+      .all(...params))
+      out[String(r.kind)] = Number(r.n);
+    return out;
+  }
+  private scope(f: { projectId?: string; sessionId?: string; kind?: string }) {
+    const where = ['removed=0'];
+    const params: (string | number)[] = [];
+    if (f.projectId) { where.push('project_id=?'); params.push(f.projectId); }
+    if (f.sessionId === ARTIFACT_NO_SESSION) where.push('session_id IS NULL');
+    else if (f.sessionId) { where.push('session_id=?'); params.push(f.sessionId); }
+    const kinds = f.kind ? f.kind.split(',').filter(Boolean) : [];
+    if (kinds.length === 1) { where.push('kind=?'); params.push(kinds[0]); }
+    else if (kinds.length > 1) { where.push(`kind IN (${kinds.map(() => '?').join(',')})`); params.push(...kinds); }
+    return { where: where.join(' AND '), params };
+  }
+  /** Newest-first keyset page. `cursor` is the `seq` of the last row already
+   *  shown; rows are read one past the limit to learn whether more exist. */
+  page(f: { projectId?: string; sessionId?: string; kind?: string; q?: string; cursor?: number; limit?: number } = {}): ArtifactPage {
+    const limit = Math.max(1, Math.min(ARTIFACT_PAGE_MAX, Math.floor(f.limit ?? ARTIFACT_PAGE_DEFAULT) || ARTIFACT_PAGE_DEFAULT));
+    const { where, params } = this.scope(f);
+    const q = (f.q ?? '').trim().slice(0, 200).toLowerCase();
+    const search = q ? ' AND instr(search, ?) > 0' : '';
+    const searchParams = q ? [q] : [];
+    const cursor = Number.isFinite(f.cursor) && (f.cursor as number) > 0 ? ' AND seq < ?' : '';
+    const cursorParams = cursor ? [f.cursor as number] : [];
+    const db = gatewayDb(this.state);
+    const rows = db
+      .prepare(`SELECT seq, data FROM artifacts WHERE ${where}${search}${cursor} ORDER BY seq DESC LIMIT ?`)
+      .all(...params, ...searchParams, ...cursorParams, limit + 1);
+    const hasMore = rows.length > limit;
+    const shown = rows.slice(0, limit);
+    // total only where it is an index count; a text search would scan twice.
+    const total = q || cursor ? null : Number(db.prepare(`SELECT count(*) AS n FROM artifacts WHERE ${where}`).get(...params)?.n ?? 0);
+    return {
+      items: shown.map((r) => JSON.parse(String(r.data)) as Artifact),
+      nextCursor: hasMore ? String(shown[shown.length - 1].seq) : null,
+      hasMore,
+      total,
+    };
   }
   /** Internal file-catalog bridge. The catalog has already validated and synced
    * the blob; public add() continues to require an allowed source path. */

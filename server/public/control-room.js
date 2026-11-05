@@ -25,7 +25,7 @@ window.createControlRoom = function (engine) {
   $('crBoard').before(workspace);
   workspace.innerHTML = `<nav id="crProjectNav" aria-label="Projects"><header><span>Projects</span>${iconButton('crAddProject','plus','Add project')}</header><label class="cr-project-search">${ic('search')}<input id="crProjectSearch" type="search" aria-label="Find a project" placeholder="Find a project" /></label><div id="crProjectLinks"></div><button id="crManageProjects" class="cr-project-manage">${ic('folder')} Manage projects</button></nav>`;
   workspace.append($('crBoard'), $('crAccounts'), $('crAutomations'));
-  workspace.insertAdjacentHTML('beforeend', `<div id="crArtifacts" class="cr-page" hidden><div class="cr-heading"><div><h1>Artifact library</h1><p>Saved screenshots, files, previews and reported tests.</p></div><div class="workspace-actions"><button id="artifactRefresh" class="cr-secondary">Refresh</button><button id="artifactAdd" class="cr-primary">Add output</button></div></div><div class="workspace-tools"><label class="cr-search">${ic('search')}<input type="search" id="artifactSearch" aria-label="Search artifacts" placeholder="Search outputs…"></label><select id="artifactProject" aria-label="Artifact project"></select><div class="cr-tabs" id="artifactKinds"><button data-kind="" class="selected">All</button><button data-kind="image">Screenshots</button><button data-kind="file">Files</button><button data-kind="preview">Previews</button><button data-kind="test">Tests</button></div></div><div id="artifactItems" class="artifact-grid"></div></div><div id="crPlanner" class="cr-page" hidden><div class="cr-heading"><div><h1>Queue planner</h1><p>Schedule messages and decide what runs next.</p></div><div class="workspace-actions"><button id="plannerRefresh" class="cr-secondary">Refresh</button><button id="plannerAdd" class="cr-primary">Plan a message</button></div></div><div class="workspace-tools"><select id="plannerProject" aria-label="Queue project"></select><span class="cr-note">Messages run in order per conversation. Other conversations can run in parallel.</span></div><div id="plannerItems"></div></div>`);
+  workspace.insertAdjacentHTML('beforeend', `<div id="crArtifacts" class="cr-page" hidden><div class="cr-heading"><div><h1>Artifact library</h1><p>What your agents made, newest first. Pick an agent to see only its work.</p></div><div class="workspace-actions"><button id="artifactRefresh" class="cr-secondary">Refresh</button><button id="artifactAdd" class="cr-primary">Add output</button></div></div><div class="art-layout"><aside class="art-agents" aria-label="Agents"><label class="cr-search">${ic('search')}<input type="search" id="artifactAgentSearch" aria-label="Search agents and projects" placeholder="Search agents or projects…"></label><div id="artifactAgents" class="art-agent-list"></div></aside><section class="art-main" aria-label="Artifacts"><div class="art-toolbar"><label class="art-pick"><span>Agent</span><select id="artifactAgentPick" aria-label="Agent"></select></label><label class="cr-search">${ic('search')}<input type="search" id="artifactSearch" aria-label="Search artifacts" placeholder="Search titles and summaries…"></label><div class="cr-tabs" id="artifactKinds" role="group" aria-label="Artifact type"></div></div><p id="artifactSummary" class="art-summary" role="status" aria-live="polite"></p><div id="artifactItems" class="artifact-grid"></div><div class="art-more"><button id="artifactMore" class="cr-secondary" hidden>Load more</button></div></section></div></div><div id="crPlanner" class="cr-page" hidden><div class="cr-heading"><div><h1>Queue planner</h1><p>Schedule messages and decide what runs next.</p></div><div class="workspace-actions"><button id="plannerRefresh" class="cr-secondary">Refresh</button><button id="plannerAdd" class="cr-primary">Plan a message</button></div></div><div class="workspace-tools"><select id="plannerProject" aria-label="Queue project"></select><span class="cr-note">Messages run in order per conversation. Other conversations can run in parallel.</span></div><div id="plannerItems"></div></div>`);
   const primaryNav = shell.querySelector('.cr-top nav'); primaryNav.className = 'cr-primary-nav';
   $('crProjectNav').prepend(primaryNav);
   $('crBoardTab').innerHTML = ic('menu') + '<span>Control room</span>';
@@ -81,13 +81,13 @@ window.createControlRoom = function (engine) {
     updateTitle(); renderStage(); if (stagePicker.open) renderStagePicker(); if (runningDialog.open) renderRunningList();
     if (section === 'planner') renderPlanner();
     if (section === 'automations') loadAutomationAutopilots();
-    if (section === 'artifacts') renderArtifacts();
+    if (section === 'artifacts') { art.ctx = artifactContext(); renderArtifactAgents(); loadArtifactGrid(); }
     document.dispatchEvent(new CustomEvent('x056:conversation-label-order', { detail: { value: conversationLabelOrder } }));
     renderBoard();
   }
   const sectionScroll = {board:0,accounts:0,automations:0,artifacts:0,planner:0,memory:0};
   let accountProvider = '', accountDays = '7', chartMetric = 'tokens', selectedSendAccount = '', pickerBusy = false;
-  let conversationMeta={},bulkMode=false,bulkSelection=new Set(),bulkCandidates=[],artifactRows=[],plannerRows={};
+  let conversationMeta={},bulkMode=false,bulkSelection=new Set(),bulkCandidates=[],plannerRows={};
   let recentLimit=10, selectedProject='', projectNavSignature='', sendAccountSignature='';
   let recentPreferences={days:7,max:20};
   let dismissedProjects=[],showDismissedProjects=false;
@@ -358,13 +358,14 @@ window.createControlRoom = function (engine) {
   function pageFor(name) { return $('cr'+({board:'Board',accounts:'Accounts',automations:'Automations',artifacts:'Artifacts',planner:'Planner',memory:'Memory'}[name])); }
   function showSection(next,preserveRoute=false) {
     sectionScroll[section] = pageFor(section).scrollTop;
+    if(section==='artifacts'&&next!=='artifacts')artifactCleanup();
     close(preserveRoute); engine.nav(false); section = next; projectNav(false);
     ['board','accounts','automations','artifacts','planner','memory'].forEach(name=>pageFor(name).hidden=name!==next);
     ['Board','Accounts','Automations','Artifacts','Planner','Memory'].forEach(name=>$('cr'+name+'Tab').setAttribute('aria-current',next===name.toLowerCase()?'page':'false'));
     if(!window.rcWorkspace?.ready())$('crBreadcrumb').innerHTML='Workspace<span class="crumb-sep">/</span><span>'+({board:'Control room',accounts:'Dashboard',automations:'Automations',artifacts:'Artifact library',planner:'Queue planner',memory:'Memory'}[next])+'</span>';
     if(next==='accounts') { renderAccountsPage(); renderProjectCosts(); loadProjectCosts(); loadAnalytics(); engine.pollAccounts(); }
     else if(next==='automations') { $('cronBtn').click(); loadAutomationAutopilots(); }
-    else if(next==='artifacts'){$('artifactProject').innerHTML=workspaceProjectOptions();loadArtifacts();}
+    else if(next==='artifacts'){loadArtifacts();}
     else if(next==='memory'){const pid=$('memoryProject').value;$('memoryProject').innerHTML=memoryOptions(pid);memoryConversations();loadMemory();}
     else if(next==='planner'){$('plannerProject').innerHTML=workspaceProjectOptions();loadPlanner();}
     else refresh();
@@ -2852,13 +2853,222 @@ window.createControlRoom = function (engine) {
   $('crBulkClear').onclick=()=>{bulkSelection.clear();boardSignature='';renderBoard();};
   $('crBulkBar').querySelectorAll('[data-bulk]').forEach(b=>b.onclick=()=>bulkAction(b.dataset.bulk));
   function conversationOptions(value=''){return cards().map(x=>`<option value="${esc(x.k)}" ${value===x.k?'selected':''}>${esc(conversationLabelText(x.p,x.c))}</option>`).join('');}
-  const artifactKinds={image:'Screenshot',file:'File',preview:'Preview',test:'Test result'};
+  const artifactKinds={image:'Image',file:'File',preview:'Preview',test:'Test result'};
   async function artifactFile(item,download=false){const r=await engine.api('/api/workspace/artifact-file?id='+encodeURIComponent(item.id));if(!r.ok)throw new Error('File is unavailable');const blob=await r.blob(),url=URL.createObjectURL(blob);if(download){const a=document.createElement('a');a.href=url;a.download=item.original?.split('/').pop()||item.title;a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);return;}return url;}
-  function artifactCards(rows,origin){return rows.map(x=>{const project=engine.state().projects.find(p=>p.id===x.projectId),conversation=cards().find(c=>c.k===x.projectId+'::'+x.sessionId)?.c;return `<article class="artifact-card" data-artifact="${esc(x.id)}">${x.kind==='image'?`<button class="artifact-image" data-view="${esc(x.id)}" aria-label="View ${esc(x.title)}"><img alt="${esc(x.title)}" loading="lazy"></button>`:''}<div class="artifact-copy"><small>${artifactKinds[x.kind]} · ${esc(relativeDate(x.at))}</small><strong>${esc(x.title)}</strong>${x.kind==='test'?`<p class="test-result ${esc(x.status)}">${esc(x.summary)}</p><small>${x.source==='response'?'Reported by assistant':'Added manually'}</small>`:''}<small>${esc(conversationLabelText(project,conversation))}</small><div class="artifact-actions">${x.url?`<a class="cr-secondary" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Open preview ${ic('up')}</a>`:x.file?`<button class="cr-secondary" data-download="${esc(x.id)}">Download</button>`:''}${(!origin||x.projectId!==origin.projectId||x.sessionId!==origin.sessionId)?`<button class="cr-text-button" data-source="${esc(x.id)}">Open conversation</button>`:''}${window.rcProjectSpaces?.enabled()&&x.file&&project?.kind!=='chat'?`<button class="cr-text-button" data-project-artifact="${esc(x.id)}">Add to project</button>`:''}<button class="cr-text-button" data-memory-artifact="${esc(x.id)}">Save to memory</button><button class="cr-icon" data-remove-artifact="${esc(x.id)}" aria-label="Remove from library">${ic('x')}</button></div></div></article>`;}).join('')||'<div class="cr-empty">No saved outputs in this view.</div>';}
-  function bindArtifacts(container,rows,reload){const byId=new Map(rows.map(x=>[x.id,x]));container.querySelectorAll('[data-project-artifact]').forEach(b=>b.onclick=()=>window.rcProjectSpaces.importArtifact(byId.get(b.dataset.projectArtifact)));container.querySelectorAll('[data-memory-artifact]').forEach(b=>b.onclick=()=>saveArtifactMemory(byId.get(b.dataset.memoryArtifact)));container.querySelectorAll('.artifact-image img').forEach(async img=>{try{const url=await artifactFile(byId.get(img.closest('[data-artifact]').dataset.artifact));if(img.isConnected)img.src=url;else URL.revokeObjectURL(url);}catch{img.alt='Image unavailable';}});container.querySelectorAll('[data-view]').forEach(b=>b.onclick=async()=>{const x=byId.get(b.dataset.view);try{const url=await artifactFile(x),d=workspaceDialog(x.title,'<img class="artifact-large" alt="">');d.querySelector('img').src=url;d.querySelector('img').alt=x.title;}catch(e){toast(e.message);}});container.querySelectorAll('[data-download]').forEach(b=>b.onclick=()=>artifactFile(byId.get(b.dataset.download),true).catch(e=>toast(e.message)));container.querySelectorAll('[data-source]').forEach(b=>b.onclick=async()=>{const x=byId.get(b.dataset.source);b.closest('dialog')?.close();if(window.rcProjectSpaces?.enabled())await window.rcProjectSpaces.openConversation(x.projectId,x.sessionId);else{await engine.select(x.projectId,x.sessionId);open();}});container.querySelectorAll('[data-remove-artifact]').forEach(b=>b.onclick=async()=>{try{await workspaceRequest('workspace/artifacts/remove',{id:b.dataset.removeArtifact});reload();}catch(e){toast(e.message);}});}
+  // ---- Artifact thumbnails: ONE lazy loader for the page and the Results popover ----
+  // Only cards near the viewport fetch bytes (at most ART_MAX_FETCH at a time);
+  // a card that leaves aborts its fetch, and a loaded image far off screen
+  // gives its object URL back and loads again when it returns.
+  const ART_MAX_FETCH=4,ART_NEAR='700px 0px',ART_FAR='3500px 0px',ART_PAGE=48;
+  function createImageLoader(){
+    const tracked=new Map();let near=null,far=null,active=0,queue=[],peak=0;
+    const mark=(img,stateName)=>{const box=img.closest('.artifact-image');if(box)box.dataset.state=stateName;};
+    // The scroller to measure against. A box that merely has overflow:auto
+    // but grows with its content would count every card as visible.
+    function rootFor(candidate){
+      if(!candidate)return null;
+      const o=getComputedStyle(candidate).overflowY;
+      if(o!=='auto'&&o!=='scroll')return null;
+      return candidate.getBoundingClientRect().height>innerHeight*1.5?null:candidate;
+    }
+    function release(s,img){if(s.url){URL.revokeObjectURL(s.url);s.url='';}img.removeAttribute('src');}
+    function cancel(s,img){if(s.ctl){s.ctl.abort();s.ctl=null;}queue=queue.filter(x=>x!==img);}
+    function evict(img){const s=tracked.get(img);if(!s)return;cancel(s,img);release(s,img);far?.unobserve(img);s.status='idle';mark(img,'pending');}
+    async function load(img){
+      const s=tracked.get(img);if(!s)return;
+      s.status='loading';s.ctl=new AbortController();const ctl=s.ctl;active++;peak=Math.max(peak,active);
+      try{
+        const r=await engine.api('/api/workspace/artifact-file?id='+encodeURIComponent(s.id),{signal:ctl.signal});
+        if(!r.ok)throw new Error('unavailable');
+        const url=URL.createObjectURL(await r.blob());
+        if(s.ctl!==ctl||!tracked.has(img)){URL.revokeObjectURL(url);return;}
+        s.url=url;s.status='loaded';s.ctl=null;
+        img.onerror=()=>{release(s,img);s.status='failed';mark(img,'failed');};
+        img.src=url;mark(img,'ready');far?.observe(img);
+      }catch(e){
+        if(ctl.signal.aborted||s.ctl!==ctl)return;
+        s.ctl=null;s.status='failed';mark(img,'failed');
+      }finally{active--;pump();}
+    }
+    function pump(){while(active<ART_MAX_FETCH&&queue.length){const img=queue.shift(),s=tracked.get(img);if(s&&s.status==='queued')load(img);}}
+    function onNear(entries){
+      for(const e of entries){
+        const img=e.target,s=tracked.get(img);if(!s)continue;
+        if(e.isIntersecting&&s.status==='idle'){s.status='queued';queue.push(img);}
+        else if(!e.isIntersecting&&(s.status==='queued'||s.status==='loading')){cancel(s,img);s.status='idle';}
+      }
+      pump();
+    }
+    function onFar(entries){for(const e of entries)if(!e.isIntersecting&&tracked.get(e.target)?.status==='loaded')evict(e.target);}
+    return {
+      /** Call after the cards are in the DOM, with the element that scrolls them. */
+      attach(scroller){
+        const root=rootFor(scroller);
+        if(near&&near.root===root)return;
+        near?.disconnect();far?.disconnect();
+        near=new IntersectionObserver(onNear,{root,rootMargin:ART_NEAR});
+        far=new IntersectionObserver(onFar,{root,rootMargin:ART_FAR});
+        for(const [img,s] of tracked){near.observe(img);if(s.status==='loaded')far.observe(img);}
+      },
+      track(img,id){tracked.set(img,{id,status:'idle',url:'',ctl:null});mark(img,'pending');near?.observe(img);},
+      /** Abort every fetch, give back every object URL, forget every card. */
+      reset(){
+        for(const [img,s] of tracked){cancel(s,img);release(s,img);}
+        tracked.clear();queue=[];near?.disconnect();far?.disconnect();near=null;far=null;
+      },
+      stats:()=>({tracked:tracked.size,active,peak,loaded:[...tracked.values()].filter(s=>s.status==='loaded').length}),
+    };
+  }
+  const artifactImages=createImageLoader();
+  window.rcArtifactImages=artifactImages;
+
+  function artifactContext(){
+    const projects=new Map(),convs=new Map();
+    for(const p of engine.state().projects){projects.set(p.id,p);for(const c of p.conversations||[])convs.set(p.id+'::'+c.sessionId,c);}
+    return {projects,convs};
+  }
+  const artifactDate=v=>{const d=new Date(v);return isNaN(d)?'':d.toLocaleString(undefined,{month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'});};
+  function artifactCards(rows,origin,ctx=artifactContext(),empty='No saved outputs in this view.'){
+    return rows.map(x=>{
+      const project=ctx.projects.get(x.projectId),conversation=ctx.convs.get(x.projectId+'::'+x.sessionId);
+      return `<article class="artifact-card" data-artifact="${esc(x.id)}">${x.kind==='image'?`<button class="artifact-image" data-view="${esc(x.id)}" data-state="pending" aria-label="View ${esc(x.title)}"><img alt=""></button>`:''}<div class="artifact-copy"><small><span class="art-kind art-kind-${esc(x.kind)}">${artifactKinds[x.kind]||esc(x.kind)}</span> · <time datetime="${esc(x.at)}" title="${esc(artifactDate(x.at))}">${esc(relativeDate(x.at))}</time></small><strong>${esc(x.title)}</strong>${x.kind==='test'?`<p class="test-result ${esc(x.status)}">${esc(x.summary)}</p><small>${x.source==='response'?'Reported by assistant':'Added manually'}</small>`:''}<small class="artifact-where">${esc(conversationLabelText(project,conversation))}</small><div class="artifact-actions">${x.url?`<a class="cr-secondary" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Open preview ${ic('up')}</a>`:x.file?`<button class="cr-secondary" data-download="${esc(x.id)}">Download</button>`:''}${(!origin||x.projectId!==origin.projectId||x.sessionId!==origin.sessionId)?`<button class="cr-text-button" data-source="${esc(x.id)}">Open conversation</button>`:''}${window.rcProjectSpaces?.enabled()&&x.file&&project?.kind!=='chat'?`<button class="cr-text-button" data-project-artifact="${esc(x.id)}">Add to project</button>`:''}<button class="cr-text-button" data-memory-artifact="${esc(x.id)}">Save to memory</button><button class="cr-icon" data-remove-artifact="${esc(x.id)}" aria-label="Remove from library">${ic('x')}</button></div></div></article>`;
+    }).join('')||`<div class="cr-empty">${esc(empty)}</div>`;
+  }
+  function bindArtifacts(container,rows,reload,loader=artifactImages){
+    const byId=new Map(rows.map(x=>[x.id,x]));
+    container.querySelectorAll('[data-project-artifact]').forEach(b=>b.onclick=()=>window.rcProjectSpaces.importArtifact(byId.get(b.dataset.projectArtifact)));
+    container.querySelectorAll('[data-memory-artifact]').forEach(b=>b.onclick=()=>saveArtifactMemory(byId.get(b.dataset.memoryArtifact)));
+    container.querySelectorAll('.artifact-image img').forEach(img=>loader.track(img,img.closest('[data-artifact]').dataset.artifact));
+    container.querySelectorAll('[data-view]').forEach(b=>b.onclick=async()=>{const x=byId.get(b.dataset.view);try{const url=await artifactFile(x),d=workspaceDialog(x.title,'<img class="artifact-large" alt="">');d.querySelector('img').src=url;d.querySelector('img').alt=x.title;d.addEventListener('close',()=>URL.revokeObjectURL(url),{once:true});}catch(e){toast(e.message);}});
+    container.querySelectorAll('[data-download]').forEach(b=>b.onclick=()=>artifactFile(byId.get(b.dataset.download),true).catch(e=>toast(e.message)));
+    container.querySelectorAll('[data-source]').forEach(b=>b.onclick=async()=>{const x=byId.get(b.dataset.source);b.closest('dialog')?.close();if(window.rcProjectSpaces?.enabled())await window.rcProjectSpaces.openConversation(x.projectId,x.sessionId);else{await engine.select(x.projectId,x.sessionId);open();}});
+    container.querySelectorAll('[data-remove-artifact]').forEach(b=>b.onclick=async()=>{try{await workspaceRequest('workspace/artifacts/remove',{id:b.dataset.removeArtifact});reload();}catch(e){toast(e.message);}});
+  }
+
+  // ---- Artifacts page: agents on the left, a paged grid on the right ----
+  const art={agent:'',kind:'',q:'',agentQuery:'',cursor:null,hasMore:false,shown:0,total:null,agents:[],counts:{},serial:0,loading:false,ctx:null,timer:0};
+  const artNum=n=>Number(n||0).toLocaleString();
+  const artScope=()=>{if(!art.agent)return {};const i=art.agent.indexOf('::');return {projectId:art.agent.slice(0,i),sessionId:art.agent.slice(i+2)||'_none'};};
+  function artQuery(cursor){
+    const p=new URLSearchParams(artScope());
+    if(art.kind)p.set('kind',art.kind);if(art.q)p.set('q',art.q);if(cursor)p.set('cursor',cursor);p.set('limit',String(ART_PAGE));
+    return 'workspace/artifacts/page?'+p;
+  }
+  function artWriteUrl(){
+    if(!/^\/(activity\/outputs|artifacts)$/.test(location.pathname))return;
+    const p=new URLSearchParams();if(art.agent)p.set('agent',art.agent);if(art.kind)p.set('kind',art.kind);
+    const next=location.pathname+(p.size?'?'+p:'');
+    if(next!==location.pathname+location.search)history.replaceState(history.state,'',next);
+  }
+  function artReadUrl(){
+    const p=new URLSearchParams(location.search);
+    art.agent=p.get('agent')||'';art.kind=['image','file','preview','test'].includes(p.get('kind'))?p.get('kind'):'';
+    art.q='';$('artifactSearch').value='';
+  }
+  function artAgentLabel(a,ctx=art.ctx){
+    const project=ctx.projects.get(a.projectId),conversation=ctx.convs.get(a.projectId+'::'+a.sessionId);
+    return {title:conversation?.title||(a.sessionId?'Removed conversation':'Project level'),project:project?.name||'Unknown project'};
+  }
+  function renderArtifactAgents(){
+    const list=$('artifactAgents'),pick=$('artifactAgentPick'),ctx=art.ctx,q=art.agentQuery.trim().toLowerCase();
+    const total=art.agents.reduce((n,a)=>n+a.count,0);
+    const rows=art.agents.map(a=>({a,l:artAgentLabel(a,ctx),key:a.projectId+'::'+a.sessionId}));
+    const shown=rows.filter(r=>!q||(r.l.title+' '+r.l.project).toLowerCase().includes(q));
+    const cap=150,visible=shown.slice(0,cap);
+    const item=(key,title,sub,selected)=>`<button type="button" class="art-agent" data-agent="${esc(key)}" aria-pressed="${selected}"><strong>${esc(title)}</strong><small>${esc(sub)}</small></button>`;
+    list.innerHTML=item('','All agents, latest first',artNum(total)+' artifacts · '+artNum(art.agents.length)+' agents',!art.agent)
+      +visible.map(r=>item(r.key,r.l.title,r.l.project+' · '+artNum(r.a.count)+' · '+relativeDate(r.a.latestAt),art.agent===r.key)).join('')
+      +(shown.length>cap?`<p class="art-note">${artNum(shown.length-cap)} more. Search to narrow the list.</p>`:'')
+      +(!shown.length?'<p class="art-note">No agent matches.</p>':'');
+    list.querySelectorAll('[data-agent]').forEach(b=>b.onclick=()=>selectArtifactAgent(b.dataset.agent));
+    pick.innerHTML=`<option value="">All agents, latest first (${artNum(total)})</option>`+rows.map(r=>`<option value="${esc(r.key)}">${esc(r.l.title)} · ${esc(r.l.project)} (${artNum(r.a.count)})</option>`).join('');
+    if(art.agent&&!rows.some(r=>r.key===art.agent))pick.insertAdjacentHTML('beforeend',`<option value="${esc(art.agent)}">This conversation (no artifacts)</option>`);
+    pick.value=art.agent;
+    list.querySelector('[aria-pressed=true]')?.scrollIntoView?.({block:'nearest'});
+  }
+  function renderArtifactKinds(){
+    const sum=Object.values(art.counts).reduce((n,v)=>n+v,0);
+    const names=[['','All',sum],['image','Images',art.counts.image],['file','Files',art.counts.file],['preview','Previews',art.counts.preview],['test','Tests',art.counts.test]];
+    $('artifactKinds').innerHTML=names.map(([k,n,c])=>`<button type="button" data-kind="${k}" class="${art.kind===k?'selected':''}" aria-pressed="${art.kind===k}">${n}<span class="art-count">${artNum(c)}</span></button>`).join('');
+    $('artifactKinds').querySelectorAll('button').forEach(b=>b.onclick=()=>{art.kind=b.dataset.kind;artWriteUrl();loadArtifactGrid();});
+  }
+  function renderArtifactSummary(){
+    const el=$('artifactSummary'),more=$('artifactMore');
+    const bits=[];
+    if(art.agent){const a=art.agents.find(x=>x.projectId+'::'+x.sessionId===art.agent);if(a){const l=artAgentLabel(a);bits.push(l.title+' · '+l.project);}}
+    else bits.push('All agents, latest first');
+    if(art.q)bits.push('matching "'+art.q+'"');
+    bits.push(art.loading&&!art.shown?'loading…':art.total!=null?'showing '+artNum(art.shown)+' of '+artNum(art.total):'showing '+artNum(art.shown)+(art.hasMore?' so far':''));
+    el.textContent=bits.join(' · ');
+    more.hidden=!art.hasMore;more.disabled=art.loading;more.textContent=art.loading?'Loading…':'Load more';
+  }
+  function artScroller(){return $('crArtifacts');}
+  async function loadArtifactGrid(){
+    const serial=++art.serial,grid=$('artifactItems');
+    art.loading=true;art.cursor=null;art.hasMore=false;art.shown=0;art.total=null;
+    artifactImages.reset();
+    grid.setAttribute('aria-busy','true');grid.innerHTML='<div class="cr-empty art-loading">Loading artifacts…</div>';
+    renderArtifactKinds();renderArtifactSummary();
+    try{
+      const res=await workspaceRequest(artQuery());
+      if(serial!==art.serial)return;
+      art.loading=false;art.ctx=artifactContext();
+      art.counts=res.counts||art.counts;art.cursor=res.nextCursor;art.hasMore=res.hasMore;art.shown=res.items.length;art.total=res.total;
+      const origin=art.agent?artScope():null;
+      grid.innerHTML=artifactCards(res.items,origin&&{projectId:origin.projectId,sessionId:origin.sessionId==='_none'?'':origin.sessionId},art.ctx,art.q||art.kind?'Nothing matches these filters.':'No saved outputs yet.');
+      bindArtifacts(grid,res.items,reloadArtifacts);
+      artifactImages.attach(artScroller());
+      grid.removeAttribute('aria-busy');
+      renderArtifactKinds();renderArtifactSummary();artWriteUrl();
+    }catch(e){
+      if(serial!==art.serial)return;
+      art.loading=false;grid.removeAttribute('aria-busy');
+      grid.innerHTML='<div class="cr-empty art-error" role="alert"><span></span> <button type="button" class="cr-secondary" data-retry>Try again</button></div>';
+      grid.querySelector('span').textContent=e.message||'Could not load artifacts.';
+      grid.querySelector('[data-retry]').onclick=()=>loadArtifactGrid();
+      renderArtifactSummary();
+    }
+  }
+  async function loadMoreArtifacts(){
+    if(art.loading||!art.hasMore)return;
+    const serial=art.serial;art.loading=true;renderArtifactSummary();
+    try{
+      const res=await workspaceRequest(artQuery(art.cursor));
+      if(serial!==art.serial)return;
+      art.loading=false;art.cursor=res.nextCursor;art.hasMore=res.hasMore;art.shown+=res.items.length;
+      const grid=$('artifactItems'),tmp=document.createElement('div'),origin=art.agent?artScope():null;
+      tmp.innerHTML=artifactCards(res.items,origin&&{projectId:origin.projectId,sessionId:origin.sessionId==='_none'?'':origin.sessionId},art.ctx);
+      bindArtifacts(tmp,res.items,reloadArtifacts);
+      grid.append(...tmp.children);
+      artifactImages.attach(artScroller());
+      renderArtifactSummary();
+    }catch(e){
+      if(serial!==art.serial)return;
+      art.loading=false;renderArtifactSummary();toast(e.message||'Could not load more.');
+    }
+  }
+  function selectArtifactAgent(key){
+    if(art.agent===key)return;
+    art.agent=key;artWriteUrl();renderArtifactAgents();loadArtifactGrid();
+  }
+  async function loadArtifacts(){
+    // Agents and the first page together: two small requests, not the library.
+    if(!art.initialised){art.initialised=true;artReadUrl();}
+    const serial=++art.serial,list=$('artifactAgents');
+    list.innerHTML='<p class="art-note">Loading agents…</p>';
+    try{
+      const res=await workspaceRequest('workspace/artifacts/agents');
+      if(serial!==art.serial)return;
+      art.agents=res.agents;art.ctx=artifactContext();renderArtifactAgents();
+    }catch(e){
+      if(serial!==art.serial)return;
+      list.innerHTML='<p class="art-note art-error" role="alert"></p>';list.firstChild.textContent=e.message;
+    }
+    loadArtifactGrid();
+  }
+  const reloadArtifacts=()=>loadArtifacts();
+  function artifactCleanup(){art.serial++;artifactImages.reset();clearTimeout(art.timer);}
   async function addArtifact(pid,sid,reload){const current=pid&&sid?pid+'::'+sid:key(),d=workspaceDialog('Add to artifact library',`<form class="workspace-form"><label>Conversation<select name="conversation">${conversationOptions(current)}</select></label><label>Type<select name="kind"><option value="file">Screenshot or file</option><option value="preview">Preview link</option><option value="test">Test result</option></select></label><label>Title<input name="title" placeholder="Optional title"></label><label id="artifactValueLabel">File path<input name="value" required placeholder="/tmp/screenshot.png"></label><label class="test-status-field" hidden>Result<select name="status"><option value="passed">Passed</option><option value="failed">Failed</option><option value="reported">Reported</option></select></label><p role="alert"></p><footer><button class="cr-primary">Save</button></footer></form>`);const f=d.querySelector('form');f.elements.kind.onchange=()=>{const kind=f.elements.kind.value;d.querySelector('#artifactValueLabel').firstChild.textContent=kind==='file'?'File path':kind==='preview'?'Preview URL':'Test summary';f.elements.value.placeholder=kind==='file'?'/tmp/screenshot.png':kind==='preview'?'https://…':'Tests: 24 passed';d.querySelector('.test-status-field').hidden=kind!=='test';};f.onsubmit=async e=>{e.preventDefault();const [projectId,sessionId]=f.elements.conversation.value.split('::'),kind=f.elements.kind.value;f.querySelector('button').disabled=true;try{await workspaceRequest('workspace/artifacts',{projectId,sessionId,title:f.elements.title.value,...(kind==='file'?{path:f.elements.value.value}:kind==='preview'?{url:f.elements.value.value}:{summary:f.elements.value.value,status:f.elements.status.value})});d.close();reload();}catch(err){f.querySelector('[role=alert]').textContent=err.message;f.querySelector('button').disabled=false;}};}
-  async function loadArtifacts(){const el=$('artifactItems');try{artifactRows=await workspaceRequest('workspace/artifacts');renderArtifacts();}catch(e){el.textContent=e.message;}}
-  function renderArtifacts(){const query=$('artifactSearch').value.toLowerCase(),pid=$('artifactProject').value,kind=$('artifactKinds').querySelector('.selected')?.dataset.kind||'';const rows=artifactRows.filter(x=>(!pid||x.projectId===pid)&&(!kind||x.kind===kind)&&(!query||(x.title+' '+(x.summary||'')).toLowerCase().includes(query)));$('artifactItems').querySelectorAll('img').forEach(img=>{if(img.src.startsWith('blob:'))URL.revokeObjectURL(img.src);});$('artifactItems').innerHTML=artifactCards(rows);bindArtifacts($('artifactItems'),rows,loadArtifacts);}
   async function showResults(target = engine.state()) {
     const { projectId, sessionId } = target;
     if (!sessionId) {
@@ -2867,22 +3077,41 @@ window.createControlRoom = function (engine) {
     }
     const d = workspaceDialog(
       'Conversation results',
-      `<div class="results-toolbar"><div class="cr-tabs" role="group" aria-label="Result type"><button data-result-kind="" class="selected">All</button><button data-result-kind="image">Screenshots</button><button data-result-kind="preview">Previews</button><button data-result-kind="test">Tests</button></div><button class="cr-icon" data-scan aria-label="Scan conversation outputs" title="Scan conversation outputs">${ic('refresh')}</button><button class="cr-secondary" data-add>${ic('plus')} Add output</button></div><div class="artifact-grid" data-results>Loading…</div><p class="results-note" data-results-note></p>`,
+      `<div class="results-toolbar"><div class="cr-tabs" role="group" aria-label="Result type"><button data-result-kind="" class="selected">All</button><button data-result-kind="image">Screenshots</button><button data-result-kind="preview">Previews</button><button data-result-kind="test">Tests</button></div><button class="cr-icon" data-scan aria-label="Scan conversation outputs" title="Scan conversation outputs">${ic('refresh')}</button><button class="cr-secondary" data-add>${ic('plus')} Add output</button></div><div class="artifact-grid" data-results>Loading…</div><div class="art-more"><button class="cr-secondary" data-more hidden>Load more</button></div><p class="results-note" data-results-note></p>`,
     );
     d.classList.add('results-dialog');
-    let rows = [],
-      filter = '',
-      request = 0;
-    function render() {
-      const area = d.querySelector('[data-results]');
-      area.querySelectorAll('img').forEach((img) => {
-        if (img.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
-      });
-      area.innerHTML = artifactCards(
-        rows.filter((x) => (!filter || x.kind === filter) && x.kind !== 'file'),
-        target,
-      );
-      bindArtifacts(area, rows, () => load());
+    // Paged and filtered by the server: a conversation can hold thousands of
+    // rows. Files stay out of this view, as before.
+    const loader = createImageLoader(),
+      more = d.querySelector('[data-more]');
+    let filter = '',
+      request = 0,
+      cursor = null,
+      loadingMore = false;
+    d.addEventListener('close', () => {
+      request++;
+      loader.reset();
+    });
+    const pageUrl = (after) =>
+      'workspace/artifacts/page?projectId=' + encodeURIComponent(projectId) + '&sessionId=' + encodeURIComponent(sessionId) +
+      '&kind=' + (filter || 'image,preview,test') + '&limit=' + ART_PAGE + (after ? '&cursor=' + after : '');
+    function render(res, append) {
+      const area = d.querySelector('[data-results]'),
+        ctx = artifactContext();
+      cursor = res.nextCursor;
+      more.hidden = !res.hasMore;
+      more.disabled = false;
+      if (append) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = artifactCards(res.items, target, ctx);
+        bindArtifacts(tmp, res.items, () => load(), loader);
+        area.append(...tmp.children);
+      } else {
+        loader.reset();
+        area.innerHTML = artifactCards(res.items, target, ctx);
+        bindArtifacts(area, res.items, () => load(), loader);
+      }
+      loader.attach(d);
       d.querySelectorAll('[data-result-kind]').forEach((b) => {
         b.classList.toggle('selected', b.dataset.resultKind === filter);
       });
@@ -2892,22 +3121,17 @@ window.createControlRoom = function (engine) {
         b = d.querySelector('[data-scan]');
       b.disabled = true;
       try {
-        rows = scan
-          ? await workspaceRequest('workspace/artifacts/scan-report', { projectId, sessionId })
-          : await workspaceRequest(
-              'workspace/artifacts?projectId=' +
-                encodeURIComponent(projectId) +
-                '&sessionId=' +
-                encodeURIComponent(sessionId),
-            );
+        const report = scan ? await workspaceRequest('workspace/artifacts/scan-report', { projectId, sessionId }) : null;
         if (!d.open || serial !== request) return;
-        const report = scan ? rows : null;
-        if (report) rows = report.items;
-        render();
-        d.querySelector('[data-results-note]').textContent = scan
-          ? (report.truncated ? 'Checked the latest ' + report.scanned + ' history entries; older entries remain. ' : 'Checked conversation replies and image references. ') + 'Test summaries are reported results.'
-          : 'Test summaries are reported results.';
-        d.querySelector('[data-results-warnings]')?.remove();
+        render(await workspaceRequest(pageUrl()), false);
+        if (!d.open || serial !== request) return;
+        // A tab or Load more fetches a page only; the note and the warnings
+        // belong to the last scan and stay.
+        if (!scan && !d.querySelector('[data-results-note]').textContent) d.querySelector('[data-results-note]').textContent = 'Test summaries are reported results.';
+        if (scan) {
+          d.querySelector('[data-results-note]').textContent = (report.truncated ? 'Checked the latest ' + report.scanned + ' history entries; older entries remain. ' : 'Checked conversation replies and image references. ') + 'Test summaries are reported results.';
+          d.querySelector('[data-results-warnings]')?.remove();
+        }
         if (report?.warnings.length) {
           const details = document.createElement('details');
           details.dataset.resultsWarnings = '';
@@ -2932,9 +3156,24 @@ window.createControlRoom = function (engine) {
       (b) =>
         (b.onclick = () => {
           filter = b.dataset.resultKind;
-          render();
+          load();
         }),
     );
+    more.onclick = async () => {
+      if (loadingMore || !cursor) return;
+      loadingMore = true;
+      more.disabled = true;
+      const serial = request;
+      try {
+        const res = await workspaceRequest(pageUrl(cursor));
+        if (d.open && serial === request) render(res, true);
+      } catch (e) {
+        more.disabled = false;
+        toast(e.message);
+      } finally {
+        loadingMore = false;
+      }
+    };
     d.querySelector('[data-add]').onclick = () => addArtifact(projectId, sessionId, () => load());
     d.querySelector('[data-scan]').onclick = () => load(true);
     load(true);
@@ -3006,8 +3245,8 @@ window.createControlRoom = function (engine) {
   function workspaceProjectOptions(){return '<option value="">All projects</option>'+engine.state().projects.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');}
   on('chatResults',()=>showResults());on('crArtifactsTab',()=>showSection('artifacts'));on('crPlannerTab',()=>showSection('planner'));
   on('artifactAdd',()=>addArtifact(null,null,loadArtifacts));on('artifactRefresh',loadArtifacts);on('plannerAdd',()=>editPlannedMessage());on('plannerRefresh',loadPlanner);
-  $('artifactSearch').oninput=renderArtifacts;$('artifactProject').onchange=renderArtifacts;$('plannerProject').onchange=renderPlanner;
-  $('artifactKinds').querySelectorAll('button').forEach(b=>b.onclick=()=>{$('artifactKinds').querySelectorAll('button').forEach(x=>x.classList.toggle('selected',x===b));renderArtifacts();});
+  $('artifactSearch').oninput=()=>{clearTimeout(art.timer);art.timer=setTimeout(()=>{const q=$('artifactSearch').value.trim();if(q!==art.q){art.q=q;loadArtifactGrid();}},250);};$('artifactAgentSearch').oninput=()=>{art.agentQuery=$('artifactAgentSearch').value;renderArtifactAgents();};$('artifactAgentPick').onchange=()=>selectArtifactAgent($('artifactAgentPick').value);$('artifactMore').onclick=loadMoreArtifacts;$('plannerProject').onchange=renderPlanner;
+  
   setInterval(()=>{if(document.hidden)return;loadConversationMeta();if(section==='planner')loadPlanner();},5000);setTimeout(loadConversationMeta,1000);
 
   setMode('closed'); projectNav(false); refresh();

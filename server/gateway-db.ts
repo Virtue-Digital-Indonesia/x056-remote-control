@@ -84,6 +84,25 @@ const MIGRATIONS: Migration[] = [
     CREATE INDEX archived_usage_parent ON archived_usage(parent_id);
     CREATE TABLE archived_usage_imports(source TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime REAL NOT NULL);
   `),
+  // The artifacts page filters by kind and groups by conversation over 25k+
+  // rows. `kind` becomes a (virtual, so no backfill) column that an index can
+  // cover, and the removed-first indexes let the agents summary and the keyset
+  // pages read the index alone instead of parsing every JSON blob.
+  (db) => db.exec(`
+    ALTER TABLE artifacts ADD COLUMN kind TEXT GENERATED ALWAYS AS (json_extract(data, '$.kind')) VIRTUAL;
+    CREATE INDEX artifacts_kind ON artifacts(removed, kind, seq);
+    CREATE INDEX artifacts_agent ON artifacts(removed, project_id, session_id, seq);
+    ALTER TABLE artifacts ADD COLUMN search TEXT;
+  `),
+  // `search` = lower-cased title + summary, so a text search scans a short
+  // covering index instead of parsing every JSON blob.
+  (db) => {
+    const set = db.prepare('UPDATE artifacts SET search=? WHERE id=?');
+    for (const r of db.prepare('SELECT id, data FROM artifacts').all()) {
+      try { set.run(searchText(JSON.parse(String(r.data))), String(r.id)); } catch { /* unreadable row: not searchable */ }
+    }
+    db.exec('CREATE INDEX artifacts_search ON artifacts(removed, seq, search)');
+  },
 ];
 
 type Row = Record<string, unknown>;
@@ -110,10 +129,14 @@ export function putReceipt(db: Db, row: Row, updatedAt = Date.now()): void {
 /** Insert or update an artifact; a new one goes to the top of the library,
  *  an existing one keeps its place. */
 export function putArtifact(db: Db, row: Row): void {
-  db.prepare(`INSERT INTO artifacts(id, seq, project_id, session_id, removed, created_at, data)
-    VALUES(?, (SELECT coalesce(max(seq), 0) + 1 FROM artifacts), ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id, session_id=excluded.session_id, removed=excluded.removed, created_at=excluded.created_at, data=excluded.data`).run(
-    String(row.id), str(row.projectId), str(row.sessionId), row.removed ? 1 : 0, str(row.at), JSON.stringify(row));
+  db.prepare(`INSERT INTO artifacts(id, seq, project_id, session_id, removed, created_at, data, search)
+    VALUES(?, (SELECT coalesce(max(seq), 0) + 1 FROM artifacts), ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET project_id=excluded.project_id, session_id=excluded.session_id, removed=excluded.removed, created_at=excluded.created_at, data=excluded.data, search=excluded.search`).run(
+    String(row.id), str(row.projectId), str(row.sessionId), row.removed ? 1 : 0, str(row.at), JSON.stringify(row), searchText(row));
+}
+/** What the artifact search matches against: title and summary, lower-cased. */
+export function searchText(row: Row): string {
+  return `${str(row.title) ?? ''}\n${str(row.summary) ?? ''}`.toLowerCase();
 }
 const str = (x: unknown) => (typeof x === 'string' ? x : null);
 
