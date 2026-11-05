@@ -2975,9 +2975,9 @@ window.createControlRoom = function (engine) {
     const rows=art.agents.map(a=>({a,l:artAgentLabel(a,ctx),key:a.projectId+'::'+a.sessionId}));
     const shown=rows.filter(r=>!q||(r.l.title+' '+r.l.project).toLowerCase().includes(q));
     const cap=150,visible=shown.slice(0,cap);
-    const item=(key,title,sub,selected)=>`<button type="button" class="art-agent" data-agent="${esc(key)}" aria-pressed="${selected}"><strong>${esc(title)}</strong><small>${esc(sub)}</small></button>`;
+    const item=(key,title,sub,selected,latest)=>`<button type="button" class="art-agent" data-agent="${esc(key)}" aria-pressed="${selected}"><strong>${esc(title)}</strong><small>${esc(sub)}</small>${latest?`<small class="art-agent-latest">Latest: ${esc(latest)}</small>`:''}</button>`;
     list.innerHTML=item('','All agents, latest first',artNum(total)+' artifacts · '+artNum(art.agents.length)+' agents',!art.agent)
-      +visible.map(r=>item(r.key,r.l.title,r.l.project+' · '+artNum(r.a.count)+' · '+relativeDate(r.a.latestAt),art.agent===r.key)).join('')
+      +visible.map(r=>item(r.key,r.l.title,r.l.project+' · '+artNum(r.a.count)+' · '+relativeDate(r.a.latestAt),art.agent===r.key,r.a.latestTitle)).join('')
       +(shown.length>cap?`<p class="art-note">${artNum(shown.length-cap)} more. Search to narrow the list.</p>`:'')
       +(!shown.length?'<p class="art-note">No agent matches.</p>':'');
     list.querySelectorAll('[data-agent]').forEach(b=>b.onclick=()=>selectArtifactAgent(b.dataset.agent));

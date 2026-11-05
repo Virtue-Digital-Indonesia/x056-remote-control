@@ -395,6 +395,10 @@ dialog.modern-prompt:has(.action-detail){width:min(840px,calc(100vw - 32px))}
 .art-toolbar .cr-tabs .selected{border-color:var(--border-strong)}
 .art-count{font-size:11px;color:var(--faint);font-variant-numeric:tabular-nums}
 .art-pick{display:none;flex:1 1 100%;min-width:0}
+.art-pick{position:relative}
+.art-pick::after{content:"";position:absolute;right:14px;top:50%;width:7px;height:7px;margin-top:-6px;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted);transform:rotate(45deg);pointer-events:none}
+.art-pick select{appearance:none;-webkit-appearance:none;padding-right:34px!important}
+.art-agent-latest{color:var(--faint)!important}
 .art-pick span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .art-pick select{width:100%;border:1px solid var(--border);background:var(--bg);color:var(--text);border-radius:9px;padding:10px 12px;font:inherit;font-size:16px;min-width:0;text-overflow:ellipsis}
 .art-summary{margin:14px 0 0;font-size:12px;color:var(--muted);min-height:1.4em}
