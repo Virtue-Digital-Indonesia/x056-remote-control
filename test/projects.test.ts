@@ -82,6 +82,10 @@ describe('ProjectRegistry', () => {
         { sessionId: 'c1', title: 'a', createdAt: 1, model: 'claude-opus-5' },
         { sessionId: 'c2', title: 'b', createdAt: 1, model: 'sonnet' },
         { sessionId: 'c3', title: 'c', createdAt: 1, model: '' },
+        { sessionId: 'c4', title: 'd', createdAt: 1, model: 'claude-fable-5-1' },
+        { sessionId: 'c5', title: 'e', createdAt: 1, model: 'claude-fable-5' },
+        { sessionId: 'c6', title: 'f', createdAt: 1, model: 'claude-fable-5-1[1m]' },
+        { sessionId: 'c7', title: 'g', createdAt: 1, model: 'fable' },
       ] },
       { id: 'p2', name: 'Codex', cwd: '/w', provider: 'codex', model: 'gpt-5.6-sol', defaults: { work: { model: 'gpt-6-sol' } }, conversations: [
         { sessionId: 'x1', title: 'a', createdAt: 1, provider: 'codex', model: 'gpt-5.6-sol' },
@@ -93,7 +97,7 @@ describe('ProjectRegistry', () => {
     const saved = JSON.parse(readFileSync(f, 'utf8')) as { projects: { model?: string; defaults?: { work?: { model?: string } }; conversations: { model?: string }[] }[] };
     const [claude, codex] = saved.projects;
     expect(claude.model).toBe('opus');
-    expect(claude.conversations.map((c) => c.model)).toEqual(['opus', 'sonnet', '']);
+    expect(claude.conversations.map((c) => c.model)).toEqual(['opus', 'sonnet', '', 'fable', 'fable', 'fable', 'fable']);
     expect(codex.model).toBe('gpt-6.1-sol');
     expect(codex.defaults?.work?.model).toBe('gpt-6.1-sol');
     expect(codex.conversations.map((c) => c.model)).toEqual(['gpt-6.1-sol', 'gpt-5.6-terra', 'gpt-6-luna']);

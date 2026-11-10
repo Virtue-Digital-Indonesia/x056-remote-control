@@ -9,4 +9,8 @@ assert.equal(await pick(['gpt-6.1-sol','gpt-6-astra'],'gpt-6-sol'),'gpt-6.1-sol'
 assert.equal(await pick(['gpt-6.1-sol'],'gpt-5.6-sol'),'gpt-6.1-sol');
 assert.equal(await pick(['gpt-6-sol','gpt-6-astra'],'gpt-6-sol'),'gpt-6-sol');
 assert.equal(await pick(['gpt-6-astra'],'gpt-6-sol'),'');
-console.log('PASS browser picker migrates saved retired selections to the newest offered model');}finally{await b.close();}})().catch(e=>{console.error(e);process.exitCode=1});
+// Fable 5.1 and Fable 5 are retired from the Claude picker: a saved old id selects the `fable` alias (Fable 5.2).
+const claude=['fable','opus','sonnet','haiku'];
+for(const old of ['claude-fable-5-1','claude-fable-5'])assert.equal(await pick(claude,old),'fable');
+assert.equal(await pick(claude,'fable'),'fable');
+console.log('PASS browser picker migrates saved retired selections (GPT and old Fable ids) to the newest offered model');}finally{await b.close();}})().catch(e=>{console.error(e);process.exitCode=1});

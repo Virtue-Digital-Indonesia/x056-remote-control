@@ -21,6 +21,8 @@ describe('advisor pairing', () => {
   // NOT attached -- it would read as "on" while doing nothing.
   it('pairs Fable with Fable and everything else with Opus; Codex gets none', () => {
     expect(advisorFor('claude', 'claude-fable-5-1')).toBe('fable');
+    expect(advisorFor('claude', 'claude-fable-5-2')).toBe('fable');
+    expect(advisorFor('claude', 'fable')).toBe('fable');
     expect(advisorFor('claude', 'sonnet')).toBe('opus');
     expect(advisorFor('claude', undefined)).toBe('opus');
     expect(advisorFor('codex', 'gpt-6-astra')).toBeUndefined();
@@ -229,6 +231,12 @@ describe('Jev policy', () => {
   it('knows Haiku 5.5 takes effort and defaults to medium', () => {
     expect(CLAUDE_DEFAULT_EFFORT.haiku).toBe('medium');
     expect(CLAUDE_DEFAULT_EFFORT['claude-haiku-5-5']).toBe('medium');
+  });
+
+  it('knows the fable alias is Fable 5.2 (medium default) and keeps Fable 5.1 at high', () => {
+    expect(CLAUDE_DEFAULT_EFFORT.fable).toBe('medium');
+    expect(CLAUDE_DEFAULT_EFFORT['claude-fable-5-2']).toBe('medium');
+    expect(CLAUDE_DEFAULT_EFFORT['claude-fable-5-1']).toBe('high');
   });
 
   // Owner, 2026-10-09: Haiku 5.5 has a 1M context, so Jev may pick it again.

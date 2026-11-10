@@ -17,21 +17,23 @@ export function advisorFor(provider: 'claude' | 'codex', model: string | undefin
 
 /** What Jev may choose between on Claude. Haiku is in since Haiku 5.5 (1M
  *  context; owner, 2026-10-09); it was out while Haiku 4.5's 200K was too short.
- *  Fable is in (owner, 2026-10-05), although it bills to usage credits. */
+ *  Fable is in (owner, 2026-10-05): it draws on the weekly Fable allowance,
+ *  then usage credits. */
 export const CLAUDE_CANDIDATES: JevCandidate[] = [
   { id: 'haiku', about: 'Fastest and cheapest. Quick answers, lookups, small edits. Weaker on hard multi-step work.' },
   { id: 'sonnet', about: 'Strong everyday model. Normal coding, writing, explanations, features of moderate size.' },
   { id: 'opus', about: 'Strongest affordable reasoning. Hard debugging, architecture, large or risky refactors, ambiguous problems.' },
-  { id: 'fable', about: 'Frontier model, billed to usage credits. Only the hardest work: deep multi-step reasoning, critical or very large changes.' },
+  { id: 'fable', about: 'Frontier model (Fable 5.2), weekly Fable allowance then usage credits. Only the hardest work: deep multi-step reasoning, critical or very large changes.' },
 ];
 
 /**
  * What Claude Code runs with when no --effort is given (docs, model-config:
  * "high on every model that supports effort, except that Opus 5.5 and Sonnet
- * 5.5 default to medium"). Aliases as they resolve here, checked against real
- * transcripts: opus -> claude-opus-5-5, sonnet -> claude-sonnet-5-5 (it was
- * claude-sonnet-5 until Sonnet 5.5; 427 live entries by 2026-10-09), fable ->
- * claude-fable-5-1, haiku -> claude-haiku-5-5 (since CLI 2.1.293; medium
+ * 5.5 default to medium"; Fable 5.2 is documented as medium too). Aliases as
+ * they resolve here, checked against real transcripts: opus -> claude-opus-5-5,
+ * sonnet -> claude-sonnet-5-5 (it was claude-sonnet-5 until Sonnet 5.5; 427 live
+ * entries by 2026-10-09), fable -> claude-fable-5-2 (since CLI 2.1.321; it was
+ * claude-fable-5-1, whose default is high), haiku -> claude-haiku-5-5 (since CLI 2.1.293; medium
  * default, low..max -- Haiku 4.5 took no effort at all).
  */
 /** What "Auto model" runs when the picker cannot decide: the house defaults,
@@ -40,7 +42,7 @@ export const CLAUDE_CANDIDATES: JevCandidate[] = [
 export const AUTO_MODEL: Record<'claude' | 'codex', string> = { claude: 'sonnet', codex: 'gpt-5.6-terra' };
 
 export const CLAUDE_DEFAULT_EFFORT: Record<string, string> = {
-  opus: 'medium', 'claude-opus-5-5': 'medium', sonnet: 'medium', 'claude-sonnet-5-5': 'medium', 'claude-sonnet-5': 'high', fable: 'high', 'claude-fable-5-1': 'high',
+  opus: 'medium', 'claude-opus-5-5': 'medium', sonnet: 'medium', 'claude-sonnet-5-5': 'medium', 'claude-sonnet-5': 'high', fable: 'medium', 'claude-fable-5-2': 'medium', 'claude-fable-5-1': 'high',
   haiku: 'medium', 'claude-haiku-5-5': 'medium',
 };
 

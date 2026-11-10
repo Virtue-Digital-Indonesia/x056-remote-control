@@ -102,6 +102,8 @@ const PRICES: Record<string, { in: number; out: number; cached?: number }> = {
   'gpt-5.6-luna': { in: 0.2, out: 1.2 },
   'gpt-5.5': { in: 5, out: 30 },
   'gpt-5.4': { in: 2.5, out: 15 },
+  // Fable 5.2 (CLI 2.1.321+ `fable`): 5-min cache write 10 = 1.25x input, as assumed below.
+  'claude-fable-5-2': { in: 8, out: 40, cached: 0.2 },
   ...Object.fromEntries(['fable-5-1','mythos-5-1','fable-5','mythos-5'].map(m => ['claude-'+m, { in: 10, out: 50, cached: m.endsWith('-1') ? 0.25 : 1 }])),
   'claude-opus-5-5': { in: 4, out: 20, cached: 0.2 },
   ...Object.fromEntries(['opus-5','opus-4-8','opus-4-7','opus-4-6','opus-4-5'].map(m => ['claude-'+m, { in: 5, out: 25 }])),

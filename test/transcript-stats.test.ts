@@ -331,6 +331,12 @@ describe('Codex cumulative token accounting', () => {
     const u={input:0,output:0,cacheRead:0,cacheWrite:0,messages:0,byModel:{'claude-fable-5-1':{input:0,output:0,cacheRead:1e6,cacheWrite:0},'gpt-6-astra':{input:1e6,output:1e6,cacheRead:1e6,cacheWrite:0}}};
     expect(estimateCost(u)).toEqual({usd:61.25,unpriced:[]});
   });
+  it('prices Fable 5.2 at in 8 / out 40 / 5-min cache write 10 / cache read 0.2', () => {
+    const u={input:0,output:0,cacheRead:0,cacheWrite:0,messages:0,byModel:{'claude-fable-5-2':{input:1e6,output:1e6,cacheRead:1e6,cacheWrite:1e6}}};
+    const c=estimateCost(u);
+    expect(c.unpriced).toEqual([]);
+    expect(c.usd).toBeCloseTo(8+40+0.2+10,10);
+  });
 });
 
 it('prices GPT-6 replacements without changing the listed rates of older models', () => {

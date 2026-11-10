@@ -32,6 +32,8 @@ const base=process.argv[2]||'http://127.0.0.1:8795';
     await pickRun(page, 'model', 'fable');await pickRun(page, 'effort', 'high');
     await saved('fable','high');
     assert.match(await page.locator('#acctPlan').textContent(),/Fable · High · Max/);
+    assert.equal(await page.locator('#model option:checked').textContent(),'Fable 5.2');
+    assert.match(await page.locator('#composerCaption').textContent(),/^Fable 5\.2 · High/);
     await page.locator('#chatClose').click();await open(second);
     await pickRun(page, 'model', 'opus');await pickRun(page, 'effort', 'low');
     await page.locator('#chatClose').click();await open(first);
@@ -54,6 +56,12 @@ const base=process.argv[2]||'http://127.0.0.1:8795';
     // Choices from another client update the picker too.
     await context.request.post(base+'/api/conversations/preferences',{headers,data:{projectId:project.id,sessionId:first.sessionId,model:'opus',effort:'high'}});
     await page.waitForFunction(()=>document.querySelector('#model').value==='opus'&&document.querySelector('#effort').value==='high');
+    // A conversation saved on a retired Fable id shows the Fable 5.2 option, not Auto.
+    await context.request.post(base+'/api/conversations/preferences',{headers,data:{projectId:project.id,sessionId:first.sessionId,model:'claude-fable-5-1',effort:'high'}});
+    await page.waitForFunction(()=>document.querySelector('#model').value==='fable');
+    assert.equal(await page.locator('#model option:checked').textContent(),'Fable 5.2');
+    await page.reload();await open(first);
+    assert.equal(await page.locator('#model').inputValue(),'fable');
     assert.deepEqual(errors,[]);
     console.log('PASS: selections saved before sending, sibling isolation, reload, Auto reset, MCP approval defaults and cross-client updates.');
   }finally{await browser.close();}

@@ -724,6 +724,8 @@ the thread they come from uses them together, and so do we now.
   look "on" while doing nothing -- so Fable mains get `fable`, everything else
   `opus`, chosen from the model the turn RUNS on, after the Jev pick (it was
   the saved model, so a Fable pick on an Opus conversation ran advisor-less).
+  Since CLI 2.1.321 `fable` (main and `--advisor`) resolves to Fable 5.2, and a
+  Fable 5.2 main accepts only a Fable 5.2 advisor, which `fable` is.
   Every advisor turn carries `[Advisor on: consult it before committing to an
   approach ..., when stuck, and before declaring done.]` in the MESSAGE
   (`advisorTurnLine`, same mechanism as the team line; `stripTeamLine` strips
@@ -818,10 +820,11 @@ the thread they come from uses them together, and so do we now.
   `CLAUDE_DEFAULT_EFFORT` -- opus/Opus 5.5 and sonnet/Sonnet 5.5 medium (the `sonnet` alias
   resolves to claude-sonnet-5-5 since 2026-10; plain Sonnet 5 stays high), haiku
   medium (the `haiku` alias resolves to claude-haiku-5-5 since CLI 2.1.293, 1M
-  context; Haiku 4.5 took no effort), fable high, per the model-config docs and the aliases seen in real transcripts;
+  context; Haiku 4.5 took no effort), fable medium (the `fable` alias resolves to
+  claude-fable-5-2 since CLI 2.1.321; Fable 5.1 was high), per the model-config docs and the aliases seen in real transcripts;
   Codex: the model's catalog `defaultEffort`), or Low would need the raise
-  bar even to pick `low`. A move the ranks cannot place (Fable, an
-  unknown Codex slug) keeps the plain 60% bar; the "model stays" rule and the
+  bar even to pick `low`. A move the ranks cannot place (an unknown
+  Codex slug) keeps the plain 60% bar; the "model stays" rule and the
   Claude switching gap are not relaxed; forks and the delegate gate ignore it;
   Fable ranks above Opus. Kept while the picker is off; the panel
   sends it on every full-set save (else toggling Advisor would wipe it);
@@ -837,7 +840,9 @@ the thread they come from uses them together, and so do we now.
   journal, so reloads keep it. Slow (3 s), failed or keyless = no change. Candidates:
   haiku/sonnet/opus/fable on Claude (Haiku offered again since Haiku 5.5, 1M
   context, owner 2026-10-09; Fable allowed despite usage credits, owner
-  2026-10-05), and on Codex the
+  2026-10-05; `fable` = Fable 5.2, and a saved `claude-fable-5-1` /
+  `claude-fable-5` id is rewritten to `fable` at load by `currentClaudeModel`,
+  since the owner retired 5.1 from the selector), and on Codex the
   account-advertised models of the luna/terra/sol/astra families (a legacy
   slug like gpt-5.5 is never offered to the picker). Key: `state/secrets/typesafe.json`
   (0600). Decisions: `state/jev/decisions/<sid>.jsonl`.

@@ -135,8 +135,8 @@ export const JEV_POLICY = {
 /**
  * The user's lean (the slider next to the picker): which way to err when the
  * picker is unsure. Only the bars for moving UP or DOWN change; medium is
- * exactly JEV_POLICY. A model move between unranked models (Fable, an unknown
- * Codex slug) keeps JEV_POLICY.modelMin whatever the lean, and the "model
+ * exactly JEV_POLICY. A model move the ranks cannot place (an unknown Codex
+ * slug) keeps JEV_POLICY.modelMin whatever the lean, and the "model
  * stays" rule and the Claude switching gap are never relaxed by it.
  */
 export type Lean = 'low' | 'medium' | 'high';

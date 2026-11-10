@@ -172,6 +172,16 @@ describe('SessionManager', () => {
     expect(calls[1].model).toBe('opus');
   });
 
+  it.each(['claude-fable-5-1', 'claude-fable-5'])('moves a saved %s pin onto the fable alias (Fable 5.2) before running', async (old) => {
+    const { mgr, calls } = fixture(COMPLETED);
+    const project = mgr.createProject('Fable upgrade', undefined, 'claude');
+    const sid = mgr.start('start', undefined, { model: old, effort: 'high' }, project.id);
+    await waitFor(() => !mgr.snapshot().running);
+    expect(calls[0]).toMatchObject({ model: 'fable', effort: 'high' });
+    mgr.setConversationRunPrefs(project.id, sid, { model: old });
+    expect(mgr.conversationRunPrefs(project.id, sid).model).toBe('fable');
+  });
+
   it.each([['gpt-5.6-sol', 'gpt-6.1-sol'], ['gpt-6-sol', 'gpt-6.1-sol'], ['gpt-5.6-luna', 'gpt-6-luna']])('retires %s at dispatch and on saved preference resolution', async (oldModel, model) => {
     const { mgr, calls } = fixture(COMPLETED);
     const project = mgr.createProject('Retired models', undefined, 'codex');
