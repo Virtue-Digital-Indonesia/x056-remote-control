@@ -375,10 +375,12 @@ dialog.modern-prompt:has(.action-detail){width:min(840px,calc(100vw - 32px))}
 /* Artifact library: an agents column beside a paged grid. Work tool, no decoration. */
 #crArtifacts{max-width:none}
 .art-layout{display:grid;grid-template-columns:minmax(260px,320px) minmax(0,1fr);gap:28px;align-items:start}
-.art-agents{position:sticky;top:0;display:flex;flex-direction:column;gap:10px;min-width:0;max-height:calc(100dvh - 280px)}
+/* The panel's bare `aside` rule gives this column the sidebar grey and a right border; pad it like a card,
+   pulled up by its padding + border so the search box lines up with the toolbar search on the right. */
+.art-agents{position:sticky;top:0;display:flex;flex-direction:column;gap:10px;min-width:0;max-height:calc(100dvh - 280px);padding:12px;margin-top:-13px;border:1px solid var(--border);border-radius:14px}
 .art-agents .cr-search{max-width:none;margin:0}
 .art-agents .cr-search input{width:100%}
-.art-agent-list{display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0;padding-right:2px}
+.art-agent-list{display:flex;flex-direction:column;gap:2px;overflow:auto;min-height:0}
 .art-agent{display:flex;flex-direction:column;gap:3px;align-items:flex-start;text-align:left;width:100%;padding:9px 11px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--text);min-width:0}
 .art-agent:hover{background:var(--surface-2)}
 .art-agent[aria-pressed=true]{background:var(--surface-2);border-color:var(--border-strong)}
