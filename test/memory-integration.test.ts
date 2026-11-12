@@ -127,7 +127,7 @@ describe('memory HTTP and MCP', () => {
     expect((await api('search?' + q)).data.items).toHaveLength(0);
     expect((await api('entry?id=' + e.id + '&' + q)).status).toBe(400);
   });
-  it('imports only source messages, deduplicates repeats, and keeps them unconfirmed', () => {
+  it('imports only source messages, deduplicates repeats, and keeps them unconfirmed', async () => {
     const read = vi.spyOn(manager, 'historyContext').mockReturnValue({
       adapter: {
         id: 'claude',
@@ -150,8 +150,8 @@ describe('memory HTTP and MCP', () => {
     });
     try {
       const service = new MemorySources(manager, manager.memory(), dir);
-      expect(service.ingestProject(pid, { legacy: false, artifacts: false }).created).toBe(2);
-      expect(service.ingestProject(pid, { legacy: false, artifacts: false }).unchanged).toBe(2);
+      expect((await service.ingestProject(pid, { legacy: false, artifacts: false })).created).toBe(2);
+      expect((await service.ingestProject(pid, { legacy: false, artifacts: false })).unchanged).toBe(2);
       const source = manager.memory().sources({ projectId: pid });
       expect(source.items.map((s) => s.content)).toEqual(
         expect.arrayContaining(['Build the memory workspace', 'We decided to use SQLite']),

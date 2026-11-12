@@ -55,6 +55,15 @@ export class MemoryController {
       throw new BadRequestException((e as Error).message);
     }
   }
+  private async callAsync<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof HttpException) throw e;
+      if (e instanceof MemoryConflict) throw new ConflictException(e.message);
+      throw new BadRequestException((e as Error).message);
+    }
+  }
   private validateProject(pid?: string, sid?: string) {
     if (pid && !this.manager.listProjects().projects.some((p) => p.id === pid))
       throw new Error('Project not found');
@@ -411,7 +420,7 @@ export class MemoryController {
       });
     });
   }
-  @Post('ingest') @HttpCode(200) ingest(
+  @Post('ingest') @HttpCode(200) async ingest(
     @Body()
     b: {
       projectId?: string;
@@ -422,14 +431,35 @@ export class MemoryController {
       artifacts?: boolean;
     },
   ) {
-    return this.call(() => {
+    // Async and yielding (MemorySources): a 20-conversation Primary Project ran
+    // 151 s as ONE synchronous call and froze the gateway. The panel now sends
+    // a Primary Project one conversation at a time ({spaceId, projectId, sessionId}).
+    return this.callAsync(async () => {
       this.validateProject(b.projectId, b.sessionId);
       const service = new MemorySources(this.manager, this.store(), this.state);
-      if(b.spaceId){const space=this.manager.projectSpaces().projects.find(p=>p.id===b.spaceId);if(!space)throw new Error('Project not found');return space.members.map(ref=>({projectId:ref.projectId,sessionId:ref.sessionId,...service.ingestProject(ref.projectId,{...b,sessionId:ref.sessionId,legacy:false})}));}
+      if(b.spaceId){
+        let members:{projectId:string;sessionId:string}[];
+        if(b.projectId&&b.sessionId){
+          // One member: resolve just it (the same membership rule as the
+          // Project's member list, without building every Project's view).
+          const context=this.manager.projectContext();
+          if(!context.spacesEnabled())throw new Error('Project not found');
+          if(!context.memberOf(b.projectId,b.sessionId,b.spaceId))throw new Error('Conversation is not in this Project');
+          members=[{projectId:b.projectId,sessionId:b.sessionId}];
+        }else{
+          const space=this.manager.projectSpaces().projects.find(p=>p.id===b.spaceId);if(!space)throw new Error('Project not found');
+          members=space.members;
+        }
+        const out=[];
+        for(const ref of members)out.push({projectId:ref.projectId,sessionId:ref.sessionId,...await service.ingestProject(ref.projectId,{...b,sessionId:ref.sessionId,legacy:false})});
+        return out;
+      }
       const
         projects = b.projectId ? b.sessionId ? [b.projectId] : this.manager.projectContext().sourceProjects(b.projectId) : this.manager.listProjects().projects.map((p) => p.id);
       if (projects.length > 100) throw new Error('Import up to 100 projects at a time');
-      return projects.map((projectId) => ({ projectId, ...service.ingestProject(projectId, b) }));
+      const out = [];
+      for (const projectId of projects) out.push({ projectId, ...(await service.ingestProject(projectId, b)) });
+      return out;
     });
   }
   @Get('context') context(

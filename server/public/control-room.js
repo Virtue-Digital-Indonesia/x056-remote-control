@@ -2261,35 +2261,61 @@ window.createControlRoom = function (engine) {
       e.preventDefault();
       const button = f.querySelector('button');
       button.disabled = true;
+      const status = f.querySelector('[role=status]'),
+        alert = f.querySelector('[role=alert]');
+      alert.textContent = '';
       try {
         const projects = f.elements.projectId.value
             ? [f.elements.projectId.value]
             : engine.state().projects.map((p) => p.id),
           totals = { created: 0, updated: 0, unchanged: 0, proposed: 0 },
-          errors = [];
-        let truncated = false;
-        for (const [i, projectId] of projects.entries()) {
-          f.querySelector('[role=status]').textContent =
-            `Importing ${i + 1} of ${projects.length}: ${memoryProjectName(projectId)}…`;
-          const rows = await memoryRequestApi('ingest', {
-            ...memoryOwner(projectId),
+          errors = [],
+          options = {
             conversations: f.elements.conversations.checked,
             legacy: f.elements.legacy.checked,
             artifacts: f.elements.artifacts.checked,
-          });
+          };
+        // A Primary Project goes one conversation per request: as one request a
+        // 20-conversation Project outlived the proxy's 60 s timeout.
+        const jobs = projects.flatMap((projectId, i) => {
+          const space = projectId.startsWith('space_') && memorySpaces().find((p) => p.id === projectId),
+            members = space ? (space.members || []).filter((m) => m.projectId && m.sessionId) : [];
+          if (!members.length)
+            return [{ label: `Importing ${i + 1} of ${projects.length}: ${memoryProjectName(projectId)}…`, body: memoryOwner(projectId) }];
+          return members.map((m, k) => ({
+            label: `Importing ${space.name}: conversation ${k + 1} of ${members.length}…`,
+            body: { spaceId: projectId, projectId: m.projectId, sessionId: m.sessionId },
+            title: m.title || m.conversation?.title || 'Conversation',
+          }));
+        });
+        let truncated = false,
+          failedInRow = 0;
+        for (const job of jobs) {
+          status.textContent = job.label;
+          let rows;
+          try {
+            rows = await memoryRequestApi('ingest', { ...job.body, ...options });
+            failedInRow = 0;
+          } catch (err) {
+            // One conversation failing does not lose the others; three in a row stops.
+            if (!job.title || ++failedInRow >= 3) throw err;
+            errors.push(job.title + ': ' + err.message);
+            continue;
+          }
           for (const row of rows) {
             for (const k of Object.keys(totals)) totals[k] += row[k];
             errors.push(...row.errors);
             truncated ||= row.truncated;
           }
         }
-        f.querySelector('[role=status]').textContent =
+        status.textContent =
           `${totals.created} new sources, ${totals.updated} updated, ${totals.unchanged} unchanged, ${totals.proposed} proposals.${truncated ? ' Imported the latest 150 messages in up to 100 conversations per project; older history remains in the original conversations.' : ''}`;
-        f.querySelector('[role=alert]').textContent = errors.slice(0, 4).join('\n');
+        alert.textContent = errors.slice(0, 4).join('\n');
         button.textContent = 'Import again';
         loadMemory();
       } catch (err) {
-        f.querySelector('[role=alert]').textContent = err.message;
+        status.textContent = '';
+        alert.textContent = err.message;
       } finally {
         button.disabled = false;
       }
@@ -2836,7 +2862,11 @@ window.createControlRoom = function (engine) {
   }
 
   // Review outputs and manage the workspace without adding permanent chat chrome.
-  async function workspaceRequest(path,body){const r=await engine.api('/api/'+path,body===undefined?undefined:{method:'POST',body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw new Error(j.message||'Request failed');return j;}
+  // Reads the body as text first: a proxy timeout answers with an HTML page,
+  // and r.json() on it surfaced Safari's "The string did not match the
+  // expected pattern" instead of what happened.
+  async function workspaceRequest(path,body){const r=await engine.api('/api/'+path,body===undefined?undefined:{method:'POST',body:JSON.stringify(body)});const text=await r.text();let j;try{j=text?JSON.parse(text):undefined;}catch{j=undefined;}if(!r.ok)throw new Error(j?.message?String(j.message):requestFailureText(r.status));if(j===undefined)throw new Error('The server sent an answer the panel could not read (HTTP '+r.status+'). Try again in a minute.');return j;}
+  function requestFailureText(status){return [502,503,504,524].includes(status)?'The server took too long to answer (HTTP '+status+'). It may still be working; try again in a minute.':'Request failed (HTTP '+status+').';}
   function workspaceDialog(title,body){const d=document.createElement('dialog');d.className='cr-dialog workspace-dialog';const label='workspace-dialog-'+crypto.randomUUID();d.setAttribute('aria-labelledby',label);d.innerHTML=`<header><h2 id="${label}">${esc(title)}</h2><button class="cr-icon" aria-label="Close">${ic('x')}</button></header>${body}`;if(d.querySelector('form')){d.classList.add('workspace-form-dialog');d.querySelectorAll('select[name=conversation],select[name=after]').forEach(select=>{if(select.disabled||select.options.length<13)return;const options=[...select.options].map(x=>({value:x.value,text:x.text})),search=document.createElement('input');search.type='search';search.placeholder='Find a project or conversation';search.setAttribute('aria-label','Filter '+(select.name==='after'?'dependency conversations':'conversations'));select.before(search);search.oninput=()=>{const value=select.value,query=search.value.toLowerCase();select.replaceChildren(...options.filter(x=>!x.value||x.value===value||x.text.toLowerCase().includes(query)).map(x=>new Option(x.text,x.value)));select.value=value;};});}document.body.append(d);d.querySelector('header button').onclick=()=>d.close();d.addEventListener('click',e=>{const r=d.getBoundingClientRect();if(e.target===d&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom))d.close();});d.addEventListener('close',()=>{d.querySelectorAll('img').forEach(img=>{if(img.src.startsWith('blob:'))URL.revokeObjectURL(img.src);});d.remove();});d.showModal();return d;}
   async function loadConversationMeta(){try{const data=await workspaceRequest('workspace/metadata');if(JSON.stringify(data)!==JSON.stringify(conversationMeta)){conversationMeta=data;boardSignature='';refresh();}}catch{}}
   function renderBulk(){const bar=$('crBulkBar');bar.hidden=!bulkMode;$('crSelectToggle').textContent=bulkMode?'Done selecting':'Select';bar.querySelector('strong').textContent=bulkSelection.size+' selected';$('crBulkAll').textContent=bulkCandidates.length>500?'Select first 500 matches':'Select all matches';bar.querySelectorAll('[data-bulk]').forEach(b=>b.disabled=!bulkSelection.size);}

@@ -819,6 +819,28 @@ export class MemoryStore {
   } {
     return this.transaction(()=>this.ingestCore(input));
   }
+  /** ingest() for many sources in ONE transaction, with the owner checks read
+   *  from one project snapshot (each ingest() re-read and cloned every project
+   *  for its owner check: ~3 ms a row, 5.5 s of a 1,700-row import). Each row
+   *  has its own savepoint, so a bad row fails alone and leaves nothing behind,
+   *  as a separate ingest() would. Synchronous: never hold it across an await.
+   *  With `budgetMs` it stops after the row that crosses the budget (at least
+   *  one row) and returns results for the rows it wrote, in order: an unchanged
+   *  row costs ~0.1 ms, a changed one ~50 ms (the FTS delete scans by `id`). */
+  ingestMany(inputs:Omit<KnowledgeSource,'id'|'hash'|'excluded'>[],budgetMs=Infinity):({source:KnowledgeSource;created:boolean;changed:boolean}|{error:Error})[]{
+    if(!inputs.length)return [];
+    const started=performance.now();
+    return this.withScope(()=>this.transaction(()=>{
+      const out:({source:KnowledgeSource;created:boolean;changed:boolean}|{error:Error})[]=[];
+      for(const input of inputs){
+        this.db.exec('SAVEPOINT ingest_row');
+        try{out.push(this.ingestCore(input));this.db.exec('RELEASE ingest_row');}
+        catch(e){this.db.exec('ROLLBACK TO ingest_row');this.db.exec('RELEASE ingest_row');out.push({error:e as Error});}
+        if(performance.now()-started>=budgetMs)break;
+      }
+      return out;
+    }));
+  }
   ingestDocumentInside(input:Omit<KnowledgeSource,'hash'|'excluded'>):KnowledgeSource {return this.ingestCore(input,input.id).source;}
   private ingestCore(input:Omit<KnowledgeSource,'id'|'hash'|'excluded'>,sourceId?:string):{source:KnowledgeSource;created:boolean;changed:boolean}{
     if (!['conversation', 'artifact', 'legacy', 'document'].includes(input.kind))

@@ -22,40 +22,77 @@ export function cleanMemorySource(raw: string) {
     )
     .trim();
 }
+/** Hand the event loop back. A whole import used to run as one synchronous
+ *  call: 151 s for a 20-conversation Primary Project, the gateway frozen. */
+const yieldLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
+/** Rows are written in batches that stop at this much work, then the loop is
+ *  given back before the next batch. */
+const SLICE_MS = 40;
+type SourceInput = Parameters<MemoryStore['ingest']>[0];
+export interface IngestResult {
+  created: number;
+  unchanged: number;
+  updated: number;
+  proposed: number;
+  scanned: number;
+  errors: string[];
+  truncated: boolean;
+}
 export class MemorySources {
   constructor(
     private manager: SessionManager,
     private store: MemoryStore,
     private stateDir: string,
   ) {}
-  ingestProject(
+  async ingestProject(
     pid: string,
     options: { conversations?: boolean; legacy?: boolean; artifacts?: boolean; sessionId?: string } = {},
-  ) {
+  ): Promise<IngestResult> {
     const project = this.manager.listProjects().projects.find((p) => p.id === pid);
     if (!project) throw new Error('Project not found');
-    const result = {
+    const result: IngestResult = {
       created: 0,
       unchanged: 0,
       updated: 0,
       proposed: 0,
       scanned: 0,
-      errors: [] as string[],
+      errors: [],
       truncated: false,
     };
-    const ingest = (input: Parameters<MemoryStore['ingest']>[0], propose = false) => {
-      try {
-        const r = this.store.ingest(input);
-        result.scanned++;
-        if (r.created) result.created++;
-        else if (r.changed) result.updated++;
-        else result.unchanged++;
-        if (propose && !r.source.excluded) {
-          const p = this.store.proposeSource(r.source.id, {}, 'legacy import');
-          if (!p.existed) result.proposed++;
+    // Same counting and per-row error handling as one ingest() per row, but
+    // written in time-boxed batches (one transaction each) with a yield between.
+    let sliceStart = performance.now();
+    /** Yield once the current slice has run SLICE_MS. */
+    const breathe = async () => {
+      if (performance.now() - sliceStart < SLICE_MS) return;
+      await yieldLoop();
+      sliceStart = performance.now();
+    };
+    const ingestAll = async (inputs: SourceInput[], propose = false) => {
+      for (let i = 0; i < inputs.length; ) {
+        // One transaction per batch; the store stops the batch at SLICE_MS.
+        const written = this.store.ingestMany(inputs.slice(i, i + 500), SLICE_MS);
+        i += written.length;
+        for (const r of written) {
+          if ('error' in r) {
+            result.errors.push(r.error.message);
+            continue;
+          }
+          result.scanned++;
+          if (r.created) result.created++;
+          else if (r.changed) result.updated++;
+          else result.unchanged++;
+          if (propose && !r.source.excluded) {
+            try {
+              const p = this.store.proposeSource(r.source.id, {}, 'legacy import');
+              if (!p.existed) result.proposed++;
+            } catch (e) {
+              result.errors.push((e as Error).message);
+            }
+          }
         }
-      } catch (e) {
-        result.errors.push((e as Error).message);
+        await yieldLoop();
+        sliceStart = performance.now();
       }
     };
     if (options.conversations !== false) {
@@ -64,17 +101,25 @@ export class MemorySources {
       );
       if (conversations.length > 100) result.truncated = true;
       for (const c of conversations.slice(0, 100)) {
+        const inputs: SourceInput[] = [];
+        await yieldLoop();
+        sliceStart = performance.now();
         try {
           const ctx = this.manager.historyContext(pid, c.sessionId),
             page = ctx.adapter.readHistoryPage?.(ctx.configDirs, ctx.providerSessionId, 150),
             rows = page?.rows || ctx.adapter.readHistory?.(ctx.configDirs, ctx.providerSessionId, 150) || [];
           if (page && !page.done) result.truncated = true;
-          for (const [index, row] of rows.entries()) {
+          // The read is one synchronous step (up to ~200 ms on a big
+          // transcript); cleaning 150 rows gets slices of its own.
+          await yieldLoop();
+          sliceStart = performance.now();
+          for (const row of rows) {
+            await breathe();
             if (!['user', 'assistant'].includes(row.role)) continue;
             const content = cleanMemorySource(row.text).slice(0, 100000);
             if (!content) continue;
             const at = Date.parse(row.ts || '') || Date.now();
-            ingest({
+            inputs.push({
               key:
                 'conversation:' +
                 pid +
@@ -97,10 +142,13 @@ export class MemorySources {
         } catch (e) {
           result.errors.push(c.title + ': ' + (e as Error).message);
         }
+        // Rows read before a failure are still written, as before.
+        await ingestAll(inputs);
       }
     }
     if (options.legacy !== false && project.cwd) {
-      const seen = new Set<string>();
+      const seen = new Set<string>(),
+        legacyInputs: SourceInput[] = [];
       for (const a of AccountRegistry.load(join(this.stateDir, 'accounts.json')).list()) {
         const dir = join(a.configDir, 'projects', projectDirName(project.cwd), 'memory');
         let root: string;
@@ -125,7 +173,7 @@ export class MemorySources {
             if (!stat.isFile() || stat.size > 200000) continue;
             const content = cleanMemorySource(readFileSync(path, 'utf8'));
             if (!content) continue;
-            ingest(
+            legacyInputs.push(
               {
                 key: 'legacy:' + pid + ':' + path,
                 kind: 'legacy',
@@ -136,20 +184,21 @@ export class MemorySources {
                 at: stat.mtimeMs,
                 ref: path,
               },
-              true,
             );
           } catch (e) {
             result.errors.push(name + ': ' + (e as Error).message);
           }
+          await breathe();
         }
       }
+      await ingestAll(legacyInputs, true);
     }
     if (options.artifacts !== false) {
       const library = new ArtifactStore(this.stateDir, () => project.cwd ? [project.cwd] : []);
-      for (const a of library
-        .list()
-        .filter((x) => x.projectId === pid && (!options.sessionId || x.sessionId === options.sessionId))
-        .slice(0, 500)) {
+      const artifactInputs: SourceInput[] = [];
+      // Filtered in SQL (indexed), not by parsing the whole library: 27k rows,
+      // ~12 MB of JSON, once per conversation of a Primary Project.
+      for (const a of library.list({ projectId: pid, sessionId: options.sessionId }).slice(0, 500)) {
         let content = [a.title, a.summary, a.url].filter(Boolean).join('\n');
         const file = library.fileFor(a.id);
         if (file && /\.(md|txt|csv|json)$/i.test(file.path)) {
@@ -157,7 +206,7 @@ export class MemorySources {
             if (statSync(file.path).size <= 100000) content += '\n' + readFileSync(file.path, 'utf8');
           } catch {}
         }
-        ingest({
+        artifactInputs.push({
           key: 'artifact:' + a.id,
           kind: 'artifact',
           projectId: pid,
@@ -167,7 +216,9 @@ export class MemorySources {
           at: Date.parse(a.at),
           ref: a.url || file?.path || 'artifact:' + a.id,
         });
+        await breathe();
       }
+      await ingestAll(artifactInputs);
     }
     return result;
   }
