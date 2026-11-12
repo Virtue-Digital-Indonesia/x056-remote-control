@@ -439,7 +439,7 @@ window.createControlRoom = function (engine) {
       const time=Math.max(messageMetadata.get(k)||0,messageActivity.get(k)||0);
       let draft=false;
       try { draft=!!(localStorage.getItem('x056_draft_'+k)||'').trim(); } catch {}
-      out.push({ p, c, k, status, draft, unread: !!notification, stale: !!q?.stale, label: q?.question || (running || bg ? s.views[k]?.label : result?.reason) || '', time, recentActivity:time||(Number(c.createdAt)||0) });
+      out.push({ p, c, k, status, draft, unread: !!notification, stale: !!q?.stale, label: (q?.question ? (q.kind==='attention'?'Needs you: ':'')+q.question : '') || (running || bg ? s.views[k]?.label : result?.reason) || '', time, recentActivity:time||(Number(c.createdAt)||0) });
     }
     return out.sort((a,b) => (Number(new Date(b.time)) || 0) - (Number(new Date(a.time)) || 0));
   }
@@ -1307,7 +1307,7 @@ window.createControlRoom = function (engine) {
       const held=s.notices?.[x.k],n=held?.notice,q=x.status==='question'&&!x.stale?s.questions[x.c.sessionId]:null;
       const tier=q?'urgent':n?.tier||(x.status==='failed'?'urgent':'quiet');
       const title=n?.title||x.c.title||'Conversation';
-      const body=q?conversationLabels(x.p,x.c)[1]+'\n'+String(q.question||'Needs your answer'):n?.body||(conversationLabels(x.p,x.c)[1]+'\n'+(fallback[x.status]||'New activity'));
+      const body=q?conversationLabels(x.p,x.c)[1]+'\n'+(q.kind==='attention'&&q.question?'Needs you: ':'')+String(q.question||'Needs your answer'):n?.body||(conversationLabels(x.p,x.c)[1]+'\n'+(fallback[x.status]||'New activity'));
       const at=q?Date.parse(q.at)||x.time:Date.parse(held?.ts||'')||x.time;
       return {x,tier,title,body,at};
     });

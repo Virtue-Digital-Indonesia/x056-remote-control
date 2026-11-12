@@ -87,11 +87,12 @@ const sendResult = { oneOf: [
 
 // Question cards (docs/question-tools-contract.md). `id` is optional: an older
 // gateway's items have none.
-const questionItem = object({ id: str, question: str, options: array(str) }, ['question', 'options']);
+const questionItem = object({ id: str, question: str, options: array(str), kind: choices('attention'), action: choices('sign_in', 'approve', 'review', 'unblock', 'decide'), link: str }, ['question', 'options']);
 const questionCard = object({ projectId: str, sessionId: str, at: str, questions: array(questionItem), stale: bool }, ['projectId', 'sessionId', 'at', 'questions']);
 const staleCard = { anyOf: [questionCard, { type: 'null' }] };
 const questionSchemas = {
   ask_user: object({ status: choices('open', 'recorded_autopilot'), projectId: str, sessionId: str, at: str, questions: array(questionItem) }, ['status']),
+  flag_needs_me: object({ status: choices('flagged'), projectId: str, sessionId: str, at: str, id: str, questions: array(questionItem) }, ['status', 'projectId', 'sessionId', 'at', 'questions']),
   list_questions: object({ cards: array(questionCard) }),
   edit_question: object({ status: choices('edited', 'stale'), projectId: str, sessionId: str, at: str, id: str, card: questionCard, open: staleCard }, ['status']),
   dismiss_question: object({

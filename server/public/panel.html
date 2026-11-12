@@ -297,6 +297,18 @@
   .orphan .send { flex: none; width: auto; padding: 0 14px; }
   .qcard { max-width: 780px; margin: 12px auto; border: 1px solid var(--accent); border-radius: 14px; padding: 12px 16px; background: var(--accent-weak); }
   .qcard.answered { opacity: .75; }
+  /* Needs-me flags: an amber strip per flag (amber = "Needs input" on Home), Done on the right. */
+  .qcard.qneeds { border: 0; background: none; padding: 0; }
+  .qcard.qneeds > .qcard { margin: 10px 0 0; max-width: 100%; }
+  .qneed { display: flex; align-items: flex-start; gap: 12px; background: var(--amber-bg); border: 1px solid var(--amber); border-radius: 12px; padding: 12px 14px; }
+  .qneed + .qneed { margin-top: 8px; }
+  .qneed-ic { flex: none; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); }
+  .qneed-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .qneed-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; font-weight: 600; letter-spacing: .3px; text-transform: uppercase; color: var(--amber); }
+  .qneed-action { text-transform: none; letter-spacing: 0; font-weight: 600; font-size: 11.5px; color: var(--amber); border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent); border-radius: 999px; padding: 1px 8px; }
+  .qneed-text { font-size: 14px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
+  .qneed-link { font-size: 12.5px; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; align-self: flex-start; }
+  .qneed-done { flex: none; align-self: center; }
   .qhead { display: flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 600; letter-spacing: .3px; text-transform: uppercase; color: var(--accent); margin-bottom: 6px; }
   .qtext { font-size: 14.5px; color: var(--text); margin-bottom: 10px; }
   .qopts { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -4651,8 +4663,61 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     var items = questionEntriesOf(els);
     try { if (Object.keys(items).length) localStorage.setItem(draftKey, JSON.stringify({ v: 2, items: items })); else localStorage.removeItem(draftKey); } catch (e) {}
   }
+  // Needs-me flags (flag_needs_me): items of the same batch with kind 'attention'. The owner acts on them, so
+  // each is a compact strip with a Done button, never an answer box; the real questions keep the normal card.
+  var NEED_ACTION_LABEL = { sign_in: 'Sign in', approve: 'Approve', review: 'Review', unblock: 'Unblock', decide: 'Decide' };
+  function questionItemsOf(data) {
+    if (Array.isArray(data.questions) && data.questions.length) return data.questions;
+    return [{ id: data.id, question: String(data.question || ''), options: Array.isArray(data.options) ? data.options : [], kind: data.kind, action: data.action, link: data.link }];
+  }
+  function isNeedItem(item) { return !!item && item.kind === 'attention'; }
+  function nodeNeedStrip(pid, data, item, total) {
+    var d = document.createElement('div'); d.className = 'qneed'; d.dataset.qid = item.id || ''; d.setAttribute('role', 'group'); d.setAttribute('aria-label', 'Needs you');
+    var ic = document.createElement('span'); ic.className = 'qneed-ic'; ic.appendChild(icon('bell', 'sm')); d.appendChild(ic);
+    var body = document.createElement('div'); body.className = 'qneed-body';
+    var head = document.createElement('div'); head.className = 'qneed-head';
+    var label = document.createElement('span'); label.className = 'qneed-label'; label.textContent = 'Needs you'; head.appendChild(label);
+    if (NEED_ACTION_LABEL[item.action]) { var act = document.createElement('span'); act.className = 'qneed-action'; act.textContent = NEED_ACTION_LABEL[item.action]; head.appendChild(act); }
+    body.appendChild(head);
+    var text = document.createElement('div'); text.className = 'qneed-text'; text.appendChild(renderInline(String(item.question || ''))); body.appendChild(text);
+    if (typeof item.link === 'string' && /^https?:\/\//i.test(item.link)) {
+      var a = document.createElement('a'); a.className = 'qneed-link'; a.href = item.link; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      a.textContent = item.link.replace(/^https?:\/\//i, '').replace(/\/$/, ''); a.title = item.link; body.appendChild(a);
+    }
+    d.appendChild(body);
+    var done = document.createElement('button'); done.type = 'button'; done.className = 'cr-secondary qneed-done'; done.textContent = 'Done';
+    done.title = 'Mark this as dealt with'; done.setAttribute('aria-label', 'Done: ' + String(item.question || ''));
+    done.addEventListener('click', function () {
+      done.disabled = true;
+      var sid = data.sessionId, at = data.at;
+      api('/api/questions/dismiss', { method: 'POST', body: JSON.stringify({ projectId: pid, sessionId: sid, at: at, ids: [item.id] }) }).then(function (r) {
+        return r.json().then(function (result) {
+          if (!r.ok) throw new Error(result.message || 'Could not clear this');
+          // The server's `question` (what is left) or `question_dismissed` re-renders the card; when this was the last item,
+          // settle locally too, as the card's own Dismiss does.
+          if (total === 1) { dismissedQuestions[sid] = at; if (!pendingQ[sid] || pendingQ[sid].at === at) { clearQuestion(pid, sid); clearConvNotif(pid, sid); } }
+          if (controlRoom) controlRoom.refresh();
+        });
+      }).catch(function (e) { done.disabled = false; uiAlert({ title: 'Could not clear this', message: e.message }); });
+    });
+    d.appendChild(done);
+    return d;
+  }
   // Card shown when Claude ended its turn asking the user something.
   function nodeQuestion(pid, data, carried) {
+    var all = questionItemsOf(data), needs = all.filter(isNeedItem);
+    if (needs.length) {
+      // One host per batch (it carries .qcard, so every .qcard.pending lookup still finds the batch): the strips,
+      // then the normal card for whatever real questions remain.
+      var host = document.createElement('div'); host.className = 'qcard qneeds'; host.dataset.session = data.sessionId || ''; host.dataset.questionAt = data.at || '';
+      needs.forEach(function (item) { host.appendChild(nodeNeedStrip(pid, data, item, all.length)); });
+      var asks = all.filter(function (x) { return !isNeedItem(x); });
+      if (asks.length) {
+        var sub = Object.assign({}, data, asks.length > 1 ? { questions: asks } : { questions: undefined, id: asks[0].id, question: asks[0].question, options: asks[0].options || [], kind: undefined, action: undefined, link: undefined });
+        host.appendChild(nodeQuestion(pid, sub, carried));
+      }
+      return host;
+    }
     var d = document.createElement('div'); d.className = 'qcard'; d.dataset.session = data.sessionId || ''; d.dataset.questionAt = data.at || '';
     var head = document.createElement('div'); head.className = 'qhead';
     head.appendChild(icon('sparkles', 'sm'));
@@ -4752,7 +4817,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     // answered cards lack .pending so they're left in place.
     var c = qContainer(pid, data.sessionId), old = c.querySelectorAll('.qcard.pending');
     // `at` alone is not the identity: a merged batch can keep it while gaining questions.
-    var sig = JSON.stringify(Array.isArray(data.questions) && data.questions.length > 1 ? data.questions : [data.question, data.options]);
+    var sig = JSON.stringify(Array.isArray(data.questions) && data.questions.length > 1 ? data.questions : [data.question, data.options, data.kind || '', data.link || '', data.action || '']);
     if (old.length === 1 && old[0].dataset.questionAt === String(data.at || '') && old[0].dataset.questionSig === sig) return;
     var carried = null;
     for (var i = 0; i < old.length; i++) {

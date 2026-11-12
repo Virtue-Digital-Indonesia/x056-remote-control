@@ -63,6 +63,9 @@ body[data-chat-mode=page] #conversationSurface{inset:0;width:100%;border:0;box-s
 /* Question cards follow the message column; their height follows the content. */
 .qcard{box-sizing:border-box;background:var(--bg)!important;border:1px solid var(--border)!important;border-radius:16px!important;padding:16px;width:100%;min-width:0;max-width:min(780px,100%)}
 .qcard .qhead{margin-bottom:10px;gap:8px}.qcard .qdismiss{flex:none;margin-left:auto}.qcard .qtext{line-height:1.5;margin-bottom:14px;overflow-wrap:anywhere}
+/* A batch holding needs-me flags: the host is only a frame for the amber strips and, under them, the normal card. */
+.qcard.qneeds{background:none!important;border:0!important;border-radius:0!important;padding:0}
+.qcard.qneeds>.qcard{margin:10px 0 0;max-width:100%}
 .qopt-wrap{position:relative;max-width:100%}.qopt{min-width:0;padding:9px 40px 9px 12px;line-height:1.45}
 .qopt-insert{position:absolute;right:8px;top:50%;transform:translateY(-50%);z-index:1}
 .qopt-wrap:focus-within .qopt-insert{opacity:1}.qopt:focus-visible,.qopt-insert:focus-visible{outline:2px solid var(--accent);outline-offset:2px}

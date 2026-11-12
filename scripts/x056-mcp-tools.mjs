@@ -420,6 +420,25 @@ const QUESTION_TOOLS = [
     },
   },
   {
+    name: 'flag_needs_me',
+    description:
+      'Flag YOUR OWN conversation as needing the user (the owner) to ACT: it shows as "Needs you" on the web panel and phone (pushed, counted, listed) until they deal with it. '
+      + 'Use it only when the owner must personally do something before the work can progress or a result is valid: sign in somewhere, approve something outside this gateway, review a result, unblock access, make a call only they can make. '
+      + 'Not for FYI or status updates, and not for questions: when you need an answer, use ask_user. '
+      + 'After flagging, keep doing what you can without it, or end your turn. Nothing comes back as an answer: the flag clears when the owner sends this conversation a message, or when you dismiss it with dismiss_question (its `at` and id are in the result and in list_questions) once it no longer applies. '
+      + 'It flags even with autopilot on.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        reason: { type: 'string', minLength: 1, maxLength: 500, description: 'what the owner has to do and why, in one or two plain sentences' },
+        action: { type: 'string', enum: ['sign_in', 'approve', 'review', 'unblock', 'decide'], description: 'the kind of action, when one fits' },
+        link: { type: 'string', maxLength: 500, pattern: '^https?://', description: 'an http(s) URL where the owner acts (a sign-in page, the PR to review), when there is one' },
+      },
+      required: ['reason'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'list_questions',
     description:
       'List open question cards: each card\'s `at` and every question\'s `id`, text and options. Your own conversation by default; project_id + session_id for another one; all: true for every open card on the gateway. '
@@ -495,16 +514,19 @@ const QUESTION_TOOL_NAMES = new Set(QUESTION_TOOLS.map((t) => t.name));
 /** An open card in the shape the tools return (GET /api/questions rows carry
  *  the single-question fields too; older gateways have no `questions[]` or ids). */
 function questionCard(q) {
-  const items = Array.isArray(q?.questions) && q.questions.length ? q.questions : [{ question: q?.question, options: q?.options, ...(q?.id ? { id: q.id } : {}) }];
+  const items = Array.isArray(q?.questions) && q.questions.length ? q.questions : [{ question: q?.question, options: q?.options, ...(q?.id ? { id: q.id } : {}), ...(q?.kind ? { kind: q.kind, action: q.action, link: q.link } : {}) }];
   return {
     projectId: String(q?.projectId ?? ''), sessionId: String(q?.sessionId ?? ''), at: String(q?.at ?? ''),
-    questions: items.map((it) => ({ ...(it?.id ? { id: String(it.id) } : {}), question: String(it?.question ?? ''), options: Array.isArray(it?.options) ? it.options.map(String) : [] })),
+    questions: items.map((it) => ({ ...(it?.id ? { id: String(it.id) } : {}), question: String(it?.question ?? ''), options: Array.isArray(it?.options) ? it.options.map(String) : [],
+      ...(it?.kind === 'attention' ? { kind: 'attention', ...(it.action ? { action: String(it.action) } : {}), ...(it.link ? { link: String(it.link) } : {}) } : {}) })),
     ...(q?.stale ? { stale: true } : {}),
   };
 }
 function fmtCard(c) {
   const head = `card at=${c.at}  project=${c.projectId} conversation=${c.sessionId}${c.stale ? '  (stale: older than 3 days)' : ''}`;
-  return head + '\n' + c.questions.map((it, i) => `  ${i + 1}. [id ${it.id ?? '?'}] ${it.question}${it.options.length ? `\n     options: ${it.options.join(' | ')}` : ''}`).join('\n');
+  return head + '\n' + c.questions.map((it, i) => it.kind === 'attention'
+    ? `  ${i + 1}. [id ${it.id ?? '?'}] NEEDS-ME FLAG${it.action ? ` (${it.action})` : ''}: ${it.question}${it.link ? `\n     link: ${it.link}` : ''}`
+    : `  ${i + 1}. [id ${it.id ?? '?'}] ${it.question}${it.options.length ? `\n     options: ${it.options.join(' | ')}` : ''}`).join('\n');
 }
 /** HTTP 409 question_stale -> the card as it is now (or null), else undefined. */
 function staleOf(err) {
@@ -1128,6 +1150,18 @@ async function callQuestionTool(api, name, args) {
     const ids = card.questions.map((q) => q.id).filter(Boolean);
     return result(`Card open (at=${card.at}, ids ${ids.join(', ') || '?'}). End your turn now: the user's answer arrives as your next message.`,
       { status: 'open', projectId: card.projectId, sessionId: card.sessionId, at: card.at, questions: card.questions });
+  }
+
+  if (name === 'flag_needs_me') {
+    if (!SELF.projectId || !SELF.sessionId) throw new Error('flag_needs_me needs a conversation identity; delegates report NEEDS HUMAN instead');
+    const r = await post('/api/questions/flag', {
+      from: SELF.sessionId, ...asDelegate, projectId: SELF.projectId, sessionId: SELF.sessionId,
+      reason: args.reason, ...(args.action ? { action: args.action } : {}), ...(args.link ? { link: args.link } : {}),
+    });
+    const card = questionCard({ projectId: SELF.projectId, sessionId: SELF.sessionId, ...r });
+    const id = typeof r?.id === 'string' ? r.id : '';
+    return result(`Flagged: the owner sees "Needs you" on this conversation (at=${card.at}, id ${id || '?'}). It clears when they message this conversation; dismiss it yourself with dismiss_question (at=${card.at}, ids [${id || '?'}]) once it no longer applies. Keep doing what you can without it, or end your turn.`,
+      { status: 'flagged', projectId: card.projectId, sessionId: card.sessionId, at: card.at, ...(id ? { id } : {}), questions: card.questions });
   }
 
   if (!from) throw new Error(`${name} needs a conversation identity (this client has none); it can only list_questions`);

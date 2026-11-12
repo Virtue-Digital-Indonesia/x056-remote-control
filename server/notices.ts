@@ -275,8 +275,11 @@ export function noticeFor(kind: string, data: Record<string, unknown>, ctx: Noti
   switch (kind) {
     case 'question': {
       // `latest` = the question that just joined an open batch: push that one.
-      const asked = typeof data.latest === 'string' && data.latest.trim() ? data.latest : data.question;
-      const q = typeof asked === 'string' && asked.trim() ? cutWords(asked, QUESTION_MAX) : 'The assistant asked you something.';
+      const joined = typeof data.latest === 'string' && data.latest.trim();
+      const asked = joined ? data.latest : data.question;
+      // A needs-me flag (flag_needs_me) is not a question: "Needs you: <reason>".
+      const flag = joined ? data.latestKind === 'attention' : data.kind === 'attention';
+      const q = typeof asked === 'string' && asked.trim() ? cutWords(flag ? `Needs you: ${asked.trim()}` : asked, QUESTION_MAX) : 'The assistant asked you something.';
       // pushDeduped: the Bot's ask about an item the gateway already pushed. It
       // stays a pending question (needs-me, card) but is not pushed again.
       // remainder: the owner answered part of an open batch and the rest stays

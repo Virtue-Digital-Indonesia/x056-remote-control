@@ -293,6 +293,50 @@ describe('answer_question', () => {
   });
 });
 
+describe('flag_needs_me', () => {
+  const FLAG = { id: 'c0ffee00', question: 'Sign in to Carbon again', options: [], kind: 'attention', action: 'sign_in', link: 'https://carbon.example/login' };
+  it('posts the flag for the own conversation and returns its at and id, for dismiss_question later', async () => {
+    const tools = await bridge();
+    const { api, calls } = mockApi(() => ({ status: 'flagged', at: CARD.at, id: FLAG.id, questions: [FLAG] }));
+    const { text, data } = await run(tools, api, 'flag_needs_me', { reason: FLAG.question, action: 'sign_in', link: FLAG.link });
+    expect(calls).toEqual([{ path: '/api/questions/flag', body: { from: 's', projectId: 'p', sessionId: 's', reason: FLAG.question, action: 'sign_in', link: FLAG.link } }]);
+    expect(text).toMatch(/^Flagged: the owner sees "Needs you"/);
+    expect(text).toContain(`dismiss_question (at=${CARD.at}, ids [${FLAG.id}])`);
+    expect(data).toMatchObject({ status: 'flagged', projectId: 'p', sessionId: 's', at: CARD.at, id: FLAG.id, questions: [FLAG] });
+  });
+
+  it('refuses without a conversation identity, delegates included', async () => {
+    const { api, calls } = mockApi(() => ({}));
+    for (const env of [{}, { X056_RELAY_FROM: 'orch', X056_DELEGATE_ID: 'd1' }] as Record<string, string>[]) {
+      const tools = await bridge(env);
+      await expect(tools.callToolResult(api, 'flag_needs_me', { reason: 'r' })).rejects.toThrow('flag_needs_me needs a conversation identity; delegates report NEEDS HUMAN instead');
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it('list_questions marks a flag as one', async () => {
+    const tools = await bridge();
+    const { api } = mockApi(() => [{ ...CARD, questions: [...CARD.questions, FLAG] }]);
+    const { text, data } = await run(tools, api, 'list_questions', {});
+    expect(text).toContain(`3. [id ${FLAG.id}] NEEDS-ME FLAG (sign_in): ${FLAG.question}`);
+    expect(text).toContain(`link: ${FLAG.link}`);
+    expect((data as { cards: { questions: unknown[] }[] }).cards[0].questions[2]).toEqual(FLAG);
+  });
+
+  it('description and schema: not for questions, nothing comes back, clear with dismiss_question; link must be http(s)', async () => {
+    const tools = await bridge();
+    const t = tools.TOOLS.find((x) => x.name === 'flag_needs_me')!;
+    expect(t.description).toMatch(/use ask_user/);
+    expect(t.description).toMatch(/Nothing comes back as an answer/);
+    expect(t.description).toMatch(/dismiss_question/);
+    expect(t.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    const { api } = mockApi(() => ({}));
+    await expect(tools.callToolResult(api, 'flag_needs_me', { reason: 'r', link: 'ftp://x' })).rejects.toThrow(/Invalid tool arguments/);
+    await expect(tools.callToolResult(api, 'flag_needs_me', { reason: 'r', action: 'pay' })).rejects.toThrow(/Invalid tool arguments/);
+    await expect(tools.callToolResult(api, 'flag_needs_me', {})).rejects.toThrow(/Invalid tool arguments/);
+  });
+});
+
 describe('advertised metadata', () => {
   it('annotations and schema validation', async () => {
     const tools = await bridge();

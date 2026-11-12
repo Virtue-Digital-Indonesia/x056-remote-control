@@ -52,7 +52,7 @@ import { getAdapter } from '../src/adapters/registry.js';
 import { cachedBrief, listSubagents, parentTranscript, readSubagentPage, subagentFiles } from '../src/adapters/subagents.js';
 import { listWorkflowAgents, listWorkflowRuns, liveWorkflowRuns, readWorkflowAgentPage } from '../src/adapters/workflows.js';
 import { join } from 'node:path';
-import { BusyError, QuestionAskRefused, QuestionStaleError, RelayCheckpointError, SessionManager, type QuestionAgent, type RelayReceipt, type TurnRunOptions } from './manager.js';
+import { ATTENTION_ACTIONS, BusyError, QuestionAskRefused, QuestionStaleError, RelayCheckpointError, SessionManager, type AttentionAction, type QuestionAgent, type RelayReceipt, type TurnRunOptions } from './manager.js';
 import { PluginManager } from './plugins.js';
 import { readRawEntry, readRawPage } from './raw-transcript.js';
 import { MCP_OAUTH } from './mcp-oauth.controller.js';
@@ -1528,6 +1528,32 @@ export class ApiController {
     }
   }
 
+  /** flag_needs_me: the caller's OWN conversation needs the owner to act (a
+   *  `kind: 'attention'` item in its batch; no question, no answer). */
+  @Post('questions/flag')
+  @HttpCode(200)
+  questionsFlag(@Body() body: { from?: string; delegateId?: string; projectId?: string; sessionId?: string; reason?: unknown; action?: unknown; link?: unknown }) {
+    const { by, pid, sid } = this.questionCaller(body);
+    if (sid !== by.sessionId || pid !== by.projectId) throw new ForbiddenException({ error: 'own_conversation_only', message: 'flag_needs_me flags only your own conversation.' });
+    const reason = ApiController.questionText(body.reason, 500, 'reason')!;
+    if (body.action !== undefined && (typeof body.action !== 'string' || !(ATTENTION_ACTIONS as readonly string[]).includes(body.action))) {
+      throw new BadRequestException({ error: 'invalid_request', message: `action must be one of ${ATTENTION_ACTIONS.join(', ')}` });
+    }
+    let link: string | undefined;
+    if (body.link !== undefined) {
+      const raw = typeof body.link === 'string' ? body.link.trim() : '';
+      let ok = false;
+      try { const u = new URL(raw); ok = (u.protocol === 'https:' || u.protocol === 'http:') && raw.length <= 500; } catch { /* not a URL */ }
+      if (!ok) throw new BadRequestException({ error: 'invalid_request', message: 'link must be an http(s) URL of at most 500 characters' });
+      link = raw;
+    }
+    try { return this.manager.flagNeedsMe(pid, sid, { reason, ...(body.action ? { action: body.action as AttentionAction } : {}), ...(link ? { link } : {}) }); }
+    catch (err) {
+      if (err instanceof QuestionAskRefused) throw new ForbiddenException({ error: err.code, message: err.message });
+      throw err;
+    }
+  }
+
   /** edit_question: only the conversation that asked, on its own card. */
   @Post('questions/edit')
   @HttpCode(200)
@@ -1544,6 +1570,7 @@ export class ApiController {
       return { ok: true, at: out.at, questions: out.questions ?? [{ id: out.id, question: out.question, options: out.options }] };
     } catch (err) {
       if (err instanceof QuestionStaleError) throw ApiController.staleConflict(err);
+      if (err instanceof QuestionAskRefused) throw new BadRequestException({ error: err.code, message: err.message });
       throw err;
     }
   }
@@ -1581,15 +1608,18 @@ export class ApiController {
     } catch (err) {
       if (err instanceof QuestionStaleError) throw ApiController.staleConflict(err);
       if (err instanceof RelayCheckpointError) throw relayCheckpointConflict(err);
+      if (err instanceof QuestionAskRefused) throw new BadRequestException({ error: err.code, message: err.message });
       throw err;
     }
   }
 
   @Post('questions/dismiss')
   @HttpCode(200)
-  dismissQuestion(@Body() body: { projectId?: string; sessionId?: string; at?: string }) {
+  dismissQuestion(@Body() body: { projectId?: string; sessionId?: string; at?: string; ids?: unknown }) {
     if (!body?.projectId || !body.sessionId || !body.at) throw new BadRequestException('projectId, sessionId and question timestamp required');
-    try { return { dismissed: this.manager.dismissPendingQuestion(body.projectId, body.sessionId, body.at) }; }
+    // `ids`: only those items (the panel's "Done" on a needs-me flag); absent = the whole card.
+    const ids = ApiController.questionIds(body.ids);
+    try { return { dismissed: ids ? this.manager.dismissPendingItems(body.projectId, body.sessionId, body.at, ids) : this.manager.dismissPendingQuestion(body.projectId, body.sessionId, body.at) }; }
     catch (err) { throw new ConflictException((err as Error).message); }
   }
 

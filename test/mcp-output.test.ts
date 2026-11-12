@@ -52,7 +52,7 @@ afterAll(async () => { await app?.close(); manager?.memory().close(); rmSync(dir
 
 describe('all advertised output contracts', () => {
   it('compiles all useful object schemas strictly and rejects empty or wrong results', () => {
-    expect(TOOLS).toHaveLength(68);
+    expect(TOOLS).toHaveLength(69);
     expect(validators.size).toBe(TOOLS.length);
     for (const tool of TOOLS) {
       expect(tool.outputSchema.type).toBe('object');
@@ -462,6 +462,7 @@ describe('all advertised output contracts', () => {
     // The HTTP bridge has no conversation identity: ask and every mutation refuse.
     const refused = [
       ['ask_user', { questions: [{ question: 'x?' }] }, /needs a conversation identity; delegates report NEEDS HUMAN/],
+      ['flag_needs_me', { reason: 'Sign in again' }, /needs a conversation identity; delegates report NEEDS HUMAN/],
       ['edit_question', { at, id: 'x', question: 'y', reason: 'r', project_id: 'p', session_id: 's' }, /needs a conversation identity/],
       ['dismiss_question', { at, reason: 'r', project_id: 'p', session_id: 's' }, /needs a conversation identity/],
       ['answer_question', { at, answer: 'pg', project_id: 'p', session_id: 's' }, /needs a conversation identity/],
