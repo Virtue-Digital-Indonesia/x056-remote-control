@@ -1576,6 +1576,20 @@ pass collects both that and the Task outcomes above.
 - Dollars are **API list price for the same work**, not what Max billed (it is a
   flat subscription). An unpriced model is NAMED rather than blanking the figure;
   `<synthetic>` carries no tokens and is skipped.
+- **Context chip (`ctx N%`, composer's quiet line).** A Claude turn's
+  `turn-results` row carries `contextTokens` and `contextWindow` (both
+  optional; old and Codex rows have none and the chip stays hidden).
+  `contextTokens` is the LAST main-thread assistant message's `input +
+  cache_read + cache_creation` tokens (`ClaudeContextMeter`,
+  `server/turn-results.ts`), not a sum over the turn: that usage is what the
+  next request carries, while summing counts the cached prefix once per step.
+  Sidechain / subagent entries (`parent_tool_use_id`, `isSidechain`) are
+  ignored, they have their own window. `contextWindow` is the largest in the
+  result's `modelUsage` (1,000,000 for a `[1m]` model), never guessed: no
+  `modelUsage`, no window, no chip. Compaction needs no code, the next turn's
+  smaller number just replaces the old. Panel: neutral under 70%, amber 70-89%,
+  stronger amber from 90%; same box in every state, so it never resizes the
+  composer. Test: `test/browser/context-chip.cjs`, `test/context-meter.test.ts`.
 
 ## Gateway SQLite (`state/gateway.sqlite`)
 

@@ -549,6 +549,12 @@
   #conversationSurface .composer-footer .send-account-chip small { display: none; }
   #conversationSurface .composer-footer .send-account-chip > .ic:last-child { margin-left: 2px; }
   #conversationSurface .composer-footer #deliveryStrip { flex: none; margin: 0; max-width: 40%; }
+  /* Context fullness, Claude only. Same box in every state (padding and border
+     never change), so a level change recolours but never resizes the line. */
+  .ctx-chip { flex: 0 0 auto; padding: 1px 6px; border-radius: 6px; font-size: 12px; line-height: 1.4; font-variant-numeric: tabular-nums; color: var(--faint); background: transparent; white-space: nowrap; cursor: default; }
+  .ctx-chip[hidden] { display: none; }
+  .ctx-chip[data-level="warn"] { color: var(--amber); }
+  .ctx-chip[data-level="high"] { color: var(--amber); background: var(--amber-bg); font-weight: 600; }
   #conversationSurface .composer-wrap:not([data-qp-open]) .composer-footer #deliveryStrip button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   #conversationSurface .composer-wrap .composer-hint { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   /* The desktop conversation stage floats bottom-right (bottom 22px, a 52px
@@ -2152,6 +2158,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
         <div id="busy"></div>
         <button type="button" class="qp-caption" id="composerCaption" title="Change model and effort"></button>
       </div>
+      <span class="ctx-chip" id="ctxChip" data-level="ok" hidden></span>
     </div>
     <div class="composer-hint" id="composerHint">Enter to send · Shift+Enter for a new line · Paste or drop files</div>
   </div>
@@ -4276,6 +4283,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     var mine = !data.projectId || data.projectId === currentProjectId;
     var sid = data.sessionId;
     var mineConvo = mine && (!sid || sid === lastSessionId);
+    if (kind === 'turn_result' && sid) { ctxStore(sid, data); if (mineConvo) renderCtxChip(); }
     if (data.notice && data.notice.tier && data.notice.tier !== 'none') onNotice(kind, data, pid, sid);
     if (kind === 'bot_notice' && pid && sid) {
       var bn = data.notice || {}, bid = 'bot-notice:' + (bn.id || data.at || data.ts);
@@ -5819,6 +5827,39 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     });
     return ok || nonLim || soonest || pool[0] || null;
   }
+  // Context fullness of the open Claude conversation, from the last turn's
+  // recorded result (contextTokens / contextWindow). Cached per conversation;
+  // a Codex row or a conversation with no data leaves the chip hidden.
+  var ctxCache = {};
+  function ctxStore(sid, row) {
+    if (row && row.provider !== 'codex' && row.contextTokens > 0 && row.contextWindow > 0) ctxCache[sid] = { t: row.contextTokens, w: row.contextWindow };
+  }
+  function renderCtxChip() {
+    var el = $('ctxChip'); if (!el) return;
+    var c = lastSessionId && ctxCache[lastSessionId];
+    if (!c) { el.hidden = true; return; }
+    var pct = Math.min(100, Math.round(c.t / c.w * 100));
+    el.textContent = 'ctx ' + pct + '%';
+    el.dataset.level = pct >= 90 ? 'high' : pct >= 70 ? 'warn' : 'ok';
+    el.title = 'Context ' + c.t.toLocaleString('en-US') + ' of ' + c.w.toLocaleString('en-US') + ' tokens; the CLI auto-compacts near the limit';
+    el.hidden = false;
+  }
+  var ctxFetching = {};
+  function refreshCtxChip() {
+    var pid = currentProjectId, sid = lastSessionId;
+    renderCtxChip();
+    if (!pid || !sid || ctxFetching[sid]) return;
+    ctxFetching[sid] = true;
+    api('/api/conversations/turn-results?projectId=' + encodeURIComponent(pid) + '&sessionId=' + encodeURIComponent(sid))
+      .then(function (r) { return r.ok ? r.json() : []; })
+      .then(function (rows) {
+        var last = Array.isArray(rows) && rows.length ? rows[rows.length - 1] : null;
+        if (last) { delete ctxCache[sid]; ctxStore(sid, last); }
+      })
+      .catch(function () {})
+      .then(function () { ctxFetching[sid] = false; if (sid === lastSessionId) renderCtxChip(); });
+  }
+  document.addEventListener('x056-history', refreshCtxChip);
   function renderAccountChip() {
     var a = pickPrimaryAccount(); if (!a) return;
     var nm = a.displayName || a.name;
