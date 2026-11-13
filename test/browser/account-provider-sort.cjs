@@ -13,10 +13,8 @@ const base = process.argv[2] || 'http://127.0.0.1:8768';
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(base);
     await page.locator('#crAccountsTab').click();
-    await page.waitForSelector('.cr-account-row');
-    const providers = await page.locator('.cr-account-row .cr-account-avatar').evaluateAll(rows =>
-      rows.map(row => row.classList.contains('codex') ? 'codex' : 'claude')
-    );
+    await page.waitForSelector('.lg-item');
+    const providers = await page.locator('.lg-item').evaluateAll(rows => rows.map(row => row.dataset.provider));
     assert.deepEqual(providers, ['codex', 'claude', 'claude']);
     assert.deepEqual(errors, []);
     console.log('PASS: connected accounts are grouped by provider');

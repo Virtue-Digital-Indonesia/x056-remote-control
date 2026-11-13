@@ -56,7 +56,8 @@ export function codexUsageFromRateLimits(payload: unknown): Usage | null {
     ? { available: c.hasCredits === true && rl.spendControlReached !== true, unlimited: c.unlimited === true, balance: typeof c.balance === 'number' ? c.balance : null }
     : undefined;
   const limitReachedType = typeof rl.rateLimitReachedType === 'string' ? rl.rateLimitReachedType : null;
-  return { windows, ...(credits ? { credits } : {}), limitReachedType };
+  const planType = typeof rl.planType === 'string' && rl.planType ? rl.planType.slice(0, 40) : undefined;
+  return { windows, ...(credits ? { credits } : {}), ...(planType ? { planType } : {}), limitReachedType };
 }
 
 interface LiveReading { at: number; usage: Usage }

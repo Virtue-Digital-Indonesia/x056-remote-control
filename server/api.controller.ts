@@ -1818,6 +1818,7 @@ export class ApiController {
     const nowSec = Math.floor(nowMs / 1000);
     const accounts = registry.list();
     this.foldLiveCodexUsage(accounts);
+    const signingIn = this.manager.signingInConfigDirs?.() ?? new Map<string, number>();
     const providers = [...new Set(accounts.map((a) => a.provider))];
     const activeByProvider = new Map(providers.map((p) => [p, registry.activeName(p)]));
     const rows = accounts.map((acct) => {
@@ -1839,7 +1840,11 @@ export class ApiController {
           : acct.state;
       const lx = acct.provider === 'claude' && !signedOut ? cachedLoginExpiry(acct.configDir, nowMs) : null;
       const loginFields = lx?.expiresAt ? { loginExpiresAt: lx.expiresAt, loginDaysLeft: loginDaysLeft(lx.expiresAt, nowMs) } : {};
-      const base = { ...acct, ...loginFields, providerLabel: adapter.label, state, displayName: acct.label || id.displayName || id.email || (acct.provider === 'codex' ? 'ChatGPT account' : 'Claude account'), email: id.email, active: acct.name === activeByProvider.get(acct.provider) };
+      const signingSince = signingIn.get(acct.configDir);
+      const notReady = signedOut ? undefined : adapter.notReadyReason?.(acct.configDir);
+      const plan = acct.provider === 'claude' ? lx?.plan : undefined;
+      const extra = { ...(signingSince !== undefined ? { signingIn: true as const, signingInSince: signingSince } : {}), ...(notReady ? { notReadyReason: notReady } : {}), ...(plan ? { plan } : {}) };
+      const base = { ...acct, ...loginFields, ...extra, providerLabel: adapter.label, state, displayName: acct.label || id.displayName || id.email || (acct.provider === 'codex' ? 'ChatGPT account' : 'Claude account'), email: id.email, active: acct.name === activeByProvider.get(acct.provider) };
       // A provider with no pollable usage endpoint (e.g. Codex on a ChatGPT
       // plan) simply shows no usage bars — never an error.
       if (!adapter.fetchUsage) return { ...base, quota: null };
@@ -1866,6 +1871,7 @@ export class ApiController {
     const quotaReadings = Object.fromEntries(this.quotaCache);
     const next = new Map(providers.map(p => [p, registry.peekActive(nowSec, p, this.manager.accountLoads(), { quotaReadings })?.name]));
     return rows.map(row => ({ ...row,
+      ...(!('plan' in row) && typeof (row.quota as { planType?: unknown } | null)?.planType === 'string' ? { plan: (row.quota as { planType: string }).planType } : {}),
       state: row.state.kind === 'unauthenticated' ? row.state : displayState(row.provider, registry.effectiveState(row.name, nowSec, quotaReadings), quotaReadings[row.name]),
       nextUp: row.state.kind !== 'unauthenticated' && row.name === next.get(row.provider),
     }));

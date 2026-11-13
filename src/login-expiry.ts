@@ -14,6 +14,8 @@ export interface LoginExpiry {
   source: 'refresh-token' | 'none';
   /** The file still holds a token (an expired login the CLI has not cleared yet). */
   hasTokens: boolean;
+  /** `subscriptionType` from the same file ("max", "pro", ...), when it has one. */
+  plan?: string;
 }
 
 const NONE: LoginExpiry = { expiresAt: null, source: 'none', hasTokens: false };
@@ -27,10 +29,11 @@ export function epochMs(n: unknown): number | null {
 export function loginExpiry(configDir: string): LoginExpiry {
   try {
     const raw = readFileSync(join(configDir, '.credentials.json'), 'utf8');
-    const o = (JSON.parse(raw) as { claudeAiOauth?: { accessToken?: unknown; refreshToken?: unknown; refreshTokenExpiresAt?: unknown } } | null)?.claudeAiOauth;
+    const o = (JSON.parse(raw) as { claudeAiOauth?: { accessToken?: unknown; refreshToken?: unknown; refreshTokenExpiresAt?: unknown; subscriptionType?: unknown } } | null)?.claudeAiOauth;
     if (!o || typeof o !== 'object') return NONE;
     const expiresAt = epochMs(o.refreshTokenExpiresAt);
-    return { expiresAt, source: expiresAt === null ? 'none' : 'refresh-token', hasTokens: Boolean(o.accessToken || o.refreshToken) };
+    const plan = typeof o.subscriptionType === 'string' && o.subscriptionType.trim() ? o.subscriptionType.trim().slice(0, 40) : undefined;
+    return { expiresAt, source: expiresAt === null ? 'none' : 'refresh-token', hasTokens: Boolean(o.accessToken || o.refreshToken), ...(plan ? { plan } : {}) };
   } catch { return NONE; }
 }
 

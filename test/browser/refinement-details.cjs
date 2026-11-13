@@ -17,15 +17,15 @@ const base=process.argv[2]||'http://127.0.0.1:8767';
  await page.locator('#accountMetric [data-value=tokens]').click();assert.match(await page.locator('.activity-svg').getAttribute('aria-label'),/tokens/);
  await page.locator('[data-day]').last().focus();assert.match(await page.locator('#accountChartCaption').textContent(),/tokens/);
  // Names round-trip through the real registry and leave routing keys unchanged.
- await page.locator('[data-manage=primary]').first().click();await page.locator('#accountLabel').fill('Daily workspace');await page.locator('#accountNameForm button').click();await page.waitForFunction(()=>document.getElementById('accountNameStatus').textContent==='Account name saved.');
+ await page.locator('[data-lg=toggle][data-n=primary]').click();await page.locator('[data-lg=details][data-n=primary]').click();await page.locator('#accountLabel').fill('Daily workspace');await page.locator('#accountNameForm button').click();await page.waitForFunction(()=>document.getElementById('accountNameStatus').textContent==='Account name saved.');
  assert.equal((await api('/api/accounts')).find(a=>a.name==='primary').label,'Daily workspace');
  assert.equal((await api('/api/accounts')).find(a=>a.provider==='claude'&&a.nextUp).name,before.find(a=>a.provider==='claude'&&a.nextUp).name);
- await page.locator('#accountDetail [data-close]').click();await page.reload();await page.waitForSelector('.cr-task');await page.locator('#crAccountsTab').click();await page.waitForSelector('.cr-account-row');assert.match(await page.locator('[data-manage=primary]').first().textContent(),/Daily workspace/);
+ await page.locator('#accountDetail [data-close]').click();await page.reload();await page.waitForSelector('.cr-task');await page.locator('#crAccountsTab').click();await page.waitForSelector('.lg-item');assert.match(await page.locator('[data-lg=toggle][data-n=primary]').first().textContent(),/Daily workspace/);
  for(const data of [{name:'primary'},{name:'primary',label:3},{name:'primary',label:'x'.repeat(81)},{name:'missing',label:'Unknown'}])assert.equal((await post('/api/accounts/label',data)).status(),400);
  assert.equal((await context.request.post(base+'/api/accounts/label',{data:{name:'primary',label:'Unauthenticated'}})).status(),401);
  // Unknown and model-specific limits retain their identity, without moving the two main columns.
- await page.locator('#accountProvider [data-value=codex]').click();await page.waitForFunction(()=>document.querySelectorAll('.cr-account-row').length===1);
- assert.match(await page.locator('.cr-account-row').textContent(),/37%/);assert.match(await page.locator('.cr-account-row').textContent(),/1-day/);assert.match(await page.locator('.cr-account-row').textContent(),/Not reported/);
+ await page.locator('#accountProvider [data-value=codex]').click();await page.waitForFunction(()=>document.querySelectorAll('.lg-item').length===1);
+ assert.match(await page.locator('.lg-item').textContent(),/37%/);assert.match(await page.locator('.lg-item').textContent(),/1-day/);assert.doesNotMatch(await page.locator('.lg-item').textContent(),/Not reported/);
  // Honest empty state; successful zero-token reporting remains distinguishable from no reports.
  await page.route('**/api/accounts/analytics?**',route=>route.fulfill({json:{since:new Date().toISOString(),scope:'Fixture history',dates:['2026-09-07'],rows:[]}}));
  await page.locator('#accountRefresh').click();await page.waitForFunction(()=>document.querySelector('#accountChart .chart-empty'));
@@ -55,7 +55,7 @@ const base=process.argv[2]||'http://127.0.0.1:8767';
  await page.locator('#chatClose').click();
  for(const width of [320,390,768,1440]){
   await page.setViewportSize({width,height:900});
-  if(width<=850)await page.locator('#crProjects').click();await page.locator('#crAccountsTab').click();await page.waitForSelector('.cr-account-row');
+  if(width<=850)await page.locator('#crProjects').click();await page.locator('#crAccountsTab').click();await page.waitForSelector('.lg-item');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.locator('#crSettings').click();assert.equal(await page.locator('#displayPreferences').evaluate(e=>e.scrollWidth<=e.clientWidth),true);await page.locator('[data-close-settings]').click();
  }

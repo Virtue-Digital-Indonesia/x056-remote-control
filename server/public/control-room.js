@@ -644,7 +644,7 @@ window.createControlRoom = function (engine) {
     if(!u)return 'Limit reached';
     return a.state.estimated?'Limit reached · retrying after '+limitDate(u):'Limit reached · resets '+limitDate(u);
   }
-  function accountStatus(a) { return a.paused?'Paused':a.state?.kind==='unauthenticated'?'Needs login':a.state?.kind==='limited'?'Limited':a.state?.kind==='ok'?'Available':'Not checked'; }
+  function accountStatus(a) { return a.state?.kind==='unauthenticated'?(a.signingIn?'Signing in':'Signed out'):a.paused?'Paused':a.state?.kind==='limited'?'Resting':a.state?.kind==='ok'?'Ready':'Not checked yet'; }
   function identity(a) { return `<span class="cr-account-avatar ${esc(a.provider)}">${a.provider==='codex'?'G':'C'}</span><span class="identity-copy"><strong>${esc(accountName(a))}</strong><small>${esc(a.email || providerName(a.provider))}</small></span>`; }
   // How much of an account's binding (fullest) usage window is used, as a level
   // the meter and the chip's dot share: ok < 50, mid 50-80, high > 80, limit
@@ -829,7 +829,7 @@ window.createControlRoom = function (engine) {
       <section id="crProjectCosts" class="cr-project-costs" aria-label="Project cost estimates"></section><div class="cr-tools">${segmented('accountProvider',[['','All providers'],['codex','ChatGPT'],['claude','Claude']],accountProvider,'Provider')}<span class="sp"></span>${segmented('accountDays',[['7','7 days'],['30','30 days']],accountDays,'Usage date range')}<button class="cr-icon" id="accountRefresh" title="Refresh usage" aria-label="Refresh usage">${ic('repeat')}</button></div>
       <div id="accountStatus" role="status" class="cr-note"></div><div id="accountStats" class="cr-stats"></div>
       <div class="cr-charts"><section class="cr-chart-card"><header><h2>Activity over time</h2>${segmented('accountMetric',[['tokens','Tokens'],['attempts','Attempts']],chartMetric,'Chart metric')}</header><div class="chart-legend"><span><i></i>ChatGPT</span><span><i class="claude"></i>Claude</span><small>UTC</small></div><div id="accountChart"></div><div id="accountChartCaption" class="cr-chart-caption" role="status"></div></section><section class="cr-chart-card"><header><h2>Tokens by model</h2><span>Reported usage</span></header><div id="accountModels"></div></section></div>
-      <div class="cr-section-head"><h2>Connected accounts <small id="accountCount"></small></h2><span>Live availability · Provider limits</span></div><div id="accountRows"></div><div id="accountRouting"></div><p id="accountCoverage" class="cr-note"></p>`;
+      <div class="cr-section-head"><h2>Connected accounts <small id="accountCount"></small></h2><span id="accountSub"></span></div><div id="accountRows"></div><p id="accountCoverage" class="cr-note"></p>`;
     on('accountHealth',()=>showHealth()); on('accountAdd',()=>$('addAcctBtn').click()); on('accountExport',exportCsv);
     on('accountRefresh',()=>{engine.pollAccounts();loadAnalytics();});
     wireSegment('accountProvider',value=>{accountProvider=value;renderAccountRows();loadAnalytics();});
@@ -837,7 +837,7 @@ window.createControlRoom = function (engine) {
     wireSegment('accountMetric',value=>{chartMetric=value;renderCharts();});
     let previousWidth=0;
     new ResizeObserver(entries=>{const width=Math.round(entries[0].contentRect.width);if(width!==previousWidth){previousWidth=width;renderCharts();}}).observe($('accountChart'));
-    renderAccountRows();
+    wireLedger($('accountRows'));renderAccountRows();
   }
   async function loadAnalytics() {
     if (!$('accountDays')) return;
@@ -859,7 +859,7 @@ window.createControlRoom = function (engine) {
     $('accountStatus').textContent=analyticsError?'Usage could not be loaded: '+analyticsError:'';
     $('accountStats').innerHTML=[[`${accounts.filter(available).length} / ${accounts.length}`,'Available accounts','Current routing pool'],[analytics?compact(attempts):'—','Attempts','Includes retries and account switches'],[reported?compact(tokens):'—','Reported tokens',reported?`${reported} attempts with token reports`:'No token reports in this period'],[attempts?Math.round(completed/attempts*100)+'%':'—','Completed','Share of recorded attempts']].map(([n,t,sub])=>`<div><span>${t}</span><strong>${n}</strong><small>${sub}</small></div>`).join('');
     $('accountCoverage').textContent=analytics?`Collection began ${new Date(analytics.since).toLocaleString()}. ${analytics.scope}`:'Historical usage is unavailable. Current account limits remain visible.';
-    $('accountExport').disabled=!analytics;renderCharts();renderRouting();
+    $('accountExport').disabled=!analytics;renderCharts();
   }
   function chartEmpty(title, text) {return `<div class="chart-empty">${ic('snippet')}<strong>${title}</strong><span>${text}</span></div>`;}
   let chartSignature='';
@@ -934,35 +934,221 @@ window.createControlRoom = function (engine) {
     return `<div class="cr-quota"><div><span class="quota-label">${esc(label)}</span><strong>${p}%</strong></div><div class="cr-track ${p>=90?'high':''}" role="meter" aria-label="${esc(label)} used" aria-valuenow="${p}" aria-valuemin="0" aria-valuemax="100"><i style="width:${p}%"></i></div><small>${date&&!isNaN(date)?'Resets '+esc(date.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})):'Reset time not reported'}</small></div>`;
   }
   function quota(a) {const qw=quotaWindows(a);return (a.quota?.fiveHourLifted&&!qw.five?liftedCell:'')+qw.all.map(w=>quotaCell(a,w,w.label)).join('')+quotaFreshness(a);}
-  function accountsByProvider(accounts) {
-    const providerOrder={codex:0,claude:1};
-    return [...accounts].sort((a,b)=>(providerOrder[a.provider]??99)-(providerOrder[b.provider]??99)||accountName(a).localeCompare(accountName(b),undefined,{numeric:true,sensitivity:'base'})||a.name.localeCompare(b.name));
+  // ---- Connected accounts: the Ledger ------------------------------------------------
+  // Grouped by provider, one fixed-height row per account, a click opens an inline detail
+  // panel. Every action calls the same endpoints the old table and dialog used.
+  let accountOpen = '';
+  const LG_MIN = 60e3, LG_HOUR = 36e5, LG_DAY = 864e5;
+  const lgTime = t => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const lgDay = t => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+  function lgClock(t) {
+    const now = Date.now(), diff = Math.round((lgDay(t) - lgDay(now)) / LG_DAY), time = lgTime(t);
+    if (diff === 0) return time;
+    if (diff === 1) return 'tomorrow ' + time;
+    if (diff === -1) return 'yesterday ' + time;
+    if (diff > 1 && diff < 7) return new Date(t).toLocaleDateString(undefined, { weekday: 'short' }) + ' ' + time;
+    return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + time;
+  }
+  function lgSpan(ms) {
+    ms = Math.abs(ms);
+    if (ms < LG_MIN) return 'under a minute';
+    if (ms < LG_HOUR) return Math.round(ms / LG_MIN) + ' m';
+    const mins = Math.round(ms / LG_MIN);
+    if (mins < 1440) { const h = Math.floor(mins / 60), m = mins % 60; return h + ' h' + (m ? ' ' + m + ' m' : ''); }
+    const d = Math.floor(mins / 1440), h = Math.round((mins % 1440) / 60);
+    return h === 24 ? (d + 1) + ' d' : d + ' d' + (h && d < 3 ? ' ' + h + ' h' : '');
+  }
+  const lgUntil = t => 'in ' + lgSpan(t - Date.now());
+  const lgAgo = t => (Date.now() - t < LG_MIN ? 'just now' : lgSpan(Date.now() - t) + ' ago');
+  const lgResetMs = w => typeof w.resetsAt === 'number' ? w.resetsAt * 1000 : w.resetsAt ? Date.parse(w.resetsAt) : NaN;
+  // Only the windows that apply: a lifted 5-hour window is absent, a window that has reset since
+  // the last read is kept but flagged (its figure is old news).
+  function lgWindows(a) {
+    const scale = a.provider === 'codex' ? 100 : 1;
+    return quotaWindows(a).all.map((w, i) => {
+      const label = String(w.label || ''), five = /^5[ -]hour$/i.test(label), seven = /^7[ -]day$/i.test(label), reset = lgResetMs(w);
+      return { key: i, label: label || 'Limit', short: five ? '5h' : seven ? '7d' : label.replace(/ weekly$/i, ''), pct: Math.max(0, Math.min(100, Math.floor(+(w.utilization * scale).toFixed(6)))), reset, expired: Number.isFinite(reset) && reset <= Date.now() };
+    });
+  }
+  function lgBinding(a, wins) {
+    const live = wins.filter(w => !w.expired);
+    if (!live.length) return null;
+    if (a.state?.kind === 'limited' && a.state.until) {
+      const u = a.state.until * 1000, full = live.filter(w => w.pct >= 100).sort((x, y) => Math.abs(x.reset - u) - Math.abs(y.reset - u));
+      if (full.length) return full[0];
+    }
+    return live.slice().sort((x, y) => y.pct - x.pct || (x.reset || 0) - (y.reset || 0))[0];
+  }
+  // One of a fixed set of states; the rank also orders a group (needs you first after serving).
+  function lgStatus(a) {
+    const k = a.state?.kind;
+    if (k === 'unauthenticated') return a.signingIn ? { k: 'signing', word: 'Signing in', rank: 3 } : { k: 'out', word: 'Signed out', rank: 2 };
+    if (a.paused) return { k: 'paused', word: 'Paused', rank: 7 };
+    if (k === 'limited') return { k: 'rest', word: 'Resting', rank: 4 };
+    if (k === 'ok') return a.active ? { k: 'serving', word: 'Serving', rank: 0 } : { k: 'ready', word: 'Ready', rank: 1 };
+    return a.notReadyReason ? { k: 'prep', word: 'Preparing', rank: 5 } : { k: 'unk', word: 'Not checked yet', rank: 6 };
+  }
+  const lgReady = a => a.state?.kind === 'ok' && !a.paused;
+  const lgNeedsYou = a => a.state?.kind === 'unauthenticated' && !a.signingIn;
+  const lgTone = (a, w, bind) => (w.pct >= 100 || (a.state?.kind === 'limited' && w === bind)) ? 'full' : w.pct >= 80 ? 'warn' : '';
+  const lgBar = (pct, tone) => `<span class="lg-bar ${tone}" aria-hidden="true"><i style="width:${pct}%"></i></span>`;
+  // The stale / failed reading note: age of the reading, or that the read failed.
+  function lgNote(a) {
+    if (a.quotaStale) return { long: 'read ' + lgAgo(a.quotaAt), short: lgSpan(Date.now() - a.quotaAt) + ' old' };
+    if (a.quotaError) return { long: 'last read failed', short: 'read failed' };
+    return null;
+  }
+  // Rows that show "resets <time>" have a free second line in the Back/resets cell for the note.
+  const lgTimeHosts = (a, st) => ['ready', 'serving', 'paused'].includes(st.k) && !!lgNote(a) && !!lgBinding(a, lgWindows(a));
+  function lgUsage(a, st) {
+    if (st.k === 'out' || st.k === 'signing') return '<span class="lg-cap">Sign in to read usage</span>';
+    const wins = lgWindows(a), bind = lgBinding(a, wins);
+    const n = lgNote(a), hosted = lgTimeHosts(a, st);
+    const note = n ? `<span class="lg-mnote warn"><span class="long">${esc(n.long)}</span><span class="short">${esc(n.short)}</span></span>` : '';
+    if (!bind) {
+      const text = wins.some(w => w.expired) ? 'Window reset, awaiting update' : a.quota?.fiveHourLifted ? 'No 5-hour limit' : 'No usage reported';
+      return `<div class="lg-meters"><span class="lg-cap">${text}</span>${note}</div>`;
+    }
+    // A note kept in this cell leaves room for one window only, so the row stays one height.
+    const lines = [bind, ...wins.filter(w => w !== bind && !w.expired && w.pct >= 1)].slice(0, n && !hosted ? 1 : 3);
+    const rows = lines.map(w => `<div class="lg-m ${w === bind ? 'bind' : ''} ${lgTone(a, w, bind)}"><span class="lg-mcap" title="${esc(w.label)}">${esc(w.short)}</span>${lgBar(w.pct, lgTone(a, w, bind))}<span class="lg-mpct">${w.pct}%</span></div>`).join('');
+    return `<div class="lg-meters ${n ? 'dim' : ''}" role="group" aria-label="${esc(lines.map(w => w.label + ' ' + w.pct + '% used').join(', '))}">${rows}${note ? `<div class="lg-m note ${hosted ? 'lg-ph' : ''}">${note}</div>` : ''}</div>`;
+  }
+  function lgTimeCell(a, st) {
+    if (st.k === 'rest') {
+      const u = a.state.until ? a.state.until * 1000 : 0, est = a.state.estimated;
+      if (!u) return '<span class="lg-main">Back later</span><span class="lg-sub">limit reached</span>';
+      return `<span class="lg-main">${est ? '~' : ''}${esc(lgClock(u))}</span><span class="lg-sub">${esc(lgUntil(u))}${est ? ', estimated' : ''}</span>`;
+    }
+    if (st.k === 'out') return '<span class="lg-sub">Waiting for you</span>';
+    if (st.k === 'signing') return '<span class="lg-sub">Waiting for browser</span>';
+    if (st.k === 'prep') return `<span class="lg-sub" title="${esc(a.notReadyReason)}">${esc(String(a.notReadyReason).slice(0, 48))}</span>`;
+    const b = lgBinding(a, lgWindows(a));
+    const n = lgTimeHosts(a, st) ? lgNote(a) : null;
+    return b && Number.isFinite(b.reset) ? `<span class="lg-dim">resets</span> <span class="lg-main">${esc(lgClock(b.reset))}</span>${n ? `<span class="lg-stale">${esc(n.long)}</span>` : ''}` : '';
+  }
+  const lgDaysLeft = a => a.provider === 'codex' || !Number.isFinite(a.loginExpiresAt) ? null : Math.floor((a.loginExpiresAt - Date.now()) / LG_DAY);
+  function lgLife(a) {
+    const d = lgDaysLeft(a);
+    if (d == null || d > 10 || a.state?.kind === 'unauthenticated' || a.paused) return '';
+    const text = d < 0 ? 'expired' : d <= 0 ? 'today' : d + ' d left';
+    return `<span class="lg-life ${d <= 3 ? 'urgent' : 'warn'}" title="Sign in again by ${esc(new Date(a.loginExpiresAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }))}">${text}</span>`;
+  }
+  function lgRow(a, group) {
+    const st = lgStatus(a), open = accountOpen === a.name, name = accountName(a);
+    const next = a.nextUp && !a.active && lgReady(a) ? '<span class="lg-next">next up</span>' : '';
+    const lead = st.k === 'out' ? `<button type="button" class="lg-btn primary sm" data-lg="login" data-n="${esc(a.name)}" aria-label="Sign in ${esc(name)}">Sign in</button>`
+      : st.k === 'signing' ? `<button type="button" class="lg-btn sm" data-lg="login" data-n="${esc(a.name)}" aria-label="Continue signing in ${esc(name)}">Continue</button>` : '';
+    return `<li class="lg-item st-row-${st.k} ${a.active ? 'is-serving' : ''} ${open ? 'is-open' : ''}" data-account="${esc(a.name)}" data-provider="${esc(a.provider)}">
+      <div class="lg-row">
+        <span class="lg-c lg-status"><span class="lg-st st-${st.k}"><i class="lg-glyph" aria-hidden="true"></i><span class="lg-word">${esc(st.word)}</span>${next}</span></span>
+        <span class="lg-c lg-who"><button type="button" class="lg-acct" data-lg="toggle" data-n="${esc(a.name)}" data-fk="t-${esc(a.name)}" aria-expanded="${open}"${open ? ` aria-controls="lg-d-${esc(a.name)}"` : ''}><span class="lg-chev" aria-hidden="true"></span><span class="lg-aname">${esc(name)}</span>${a.email && a.email !== name ? `<span class="lg-amail">${esc(a.email)}</span>` : ''}</button><span class="lg-life-inline">${lgLife(a)}</span></span>
+        <span class="lg-c lg-usage">${lgUsage(a, st)}</span>
+        <span class="lg-c lg-time">${lgTimeCell(a, st)}</span>
+        <span class="lg-c lg-life-col">${lgLife(a)}</span>
+        <span class="lg-c lg-act">${lead}<button type="button" class="lg-kebab" data-lg="menu" data-n="${esc(a.name)}" aria-haspopup="menu" aria-label="More actions for ${esc(name)}">${ic('more')}</button></span>
+      </div>${open ? lgDetail(a, st) : ''}</li>`;
+  }
+  function lgDetail(a, st) {
+    const wins = lgWindows(a), bind = lgBinding(a, wins), n = esc(a.name);
+    const winRows = wins.length ? wins.map(w => `<li class="${w === bind ? 'is-bind' : ''}"><span class="lg-dl">${esc(w.label)}${w === bind ? ' <em>binds</em>' : ''}</span>${lgBar(w.expired ? 0 : w.pct, lgTone(a, w, bind))}<span class="lg-dp">${w.expired ? '—' : w.pct + '%'}</span><span class="lg-dr">${w.expired ? 'Window reset ' + esc(lgAgo(w.reset)) + ', awaiting update' : Number.isFinite(w.reset) ? 'resets ' + esc(lgClock(w.reset)) + ' · ' + esc(lgUntil(w.reset)) : 'Reset time not reported'}</span></li>`).join('') : '<li class="lg-none">No usage windows reported</li>';
+    const lifted = a.quota?.fiveHourLifted ? '<p class="lg-dnote">No 5-hour limit on this account.</p>' : '';
+    const credits = creditBadge(a);
+    const rows = (analytics?.rows || []).filter(r => r.account === a.name), reports = rows.reduce((s, r) => s + r.reported, 0);
+    const period = analytics ? rows.reduce((s, r) => s + r.attempts, 0) + ' attempts · ' + (reports ? compact(rows.reduce((s, r) => s + totalTokens(r), 0)) + ' tokens' : 'no token reports') + ' in the last ' + accountDays + ' days' : 'Unavailable';
+    const days = lgDaysLeft(a);
+    const signIn = days == null ? (st.k === 'out' || st.k === 'signing' ? 'Signed out' : '—')
+      : `<span data-login-note class="${days <= 10 ? 'lg-soon' : ''}">${days < 0 ? 'Login has expired · sign in again' : `Signs in again by ${esc(new Date(a.loginExpiresAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }))} (${days <= 0 ? 'today' : days + (days === 1 ? ' day' : ' days')})`}</span>`;
+    const b = (act, label, cls = '') => `<button type="button" class="lg-btn sm ${cls}" data-lg="${act}" data-n="${n}">${label}</button>`;
+    const acts = [];
+    if (st.k === 'out') acts.push(b('login', 'Sign in', 'primary'));
+    else if (st.k === 'signing') acts.push(b('login', 'Continue sign-in', 'primary'));
+    if (lgReady(a) && !a.nextUp) acts.push(b('next', 'Use for next message'));
+    acts.push(b('pause', a.paused ? 'Resume account' : 'Pause account'));
+    if (st.k !== 'out' && st.k !== 'signing') acts.push(b('login', 'Sign in again'));
+    acts.push(b('details', 'Rename &amp; details…'));
+    if (a.state?.kind === 'limited' && !a.paused) acts.push(b('force', 'Override reported limit'));
+    if (a.provider === 'claude') acts.push(b('consent', 'Grant design access'), b('design', 'Claude Design login'));
+    acts.push(b('remove', 'Remove account', 'danger'));
+    return `<div class="lg-detail" id="lg-d-${n}" role="region" aria-label="${esc(accountName(a))} details">
+      <div><h4>Usage windows</h4><ul class="lg-dwins">${winRows}</ul>${lifted}</div>
+      <div><h4>Usage reading</h4><dl class="lg-kv"><dt>Read</dt><dd>${a.quotaAt ? esc(lgAgo(a.quotaAt)) : 'Not yet'}${a.quotaStale ? ' <span class="lg-tag">stale</span>' : ''}</dd>${a.quotaError ? `<dt>Last error</dt><dd class="lg-err">${esc(String(a.quotaError).slice(0, 160))}</dd>` : ''}${a.quotaRetryAt ? `<dt>Next try</dt><dd>${esc(lgUntil(a.quotaRetryAt))}</dd>` : ''}${a.notReadyReason ? `<dt>Not ready</dt><dd>${esc(a.notReadyReason)}</dd>` : ''}</dl></div>
+      <div><h4>Account</h4><dl class="lg-kv"><dt>Provider</dt><dd>${esc(providerName(a.provider))}${a.plan ? ' · ' + esc(a.plan) : ''}</dd><dt>Account id</dt><dd><code>${n}</code></dd>${a.provider === 'claude' ? `<dt>Sign-in</dt><dd>${signIn}</dd>` : ''}<dt>Capacity</dt><dd>${a.reservePercent ? 'keeps ' + esc(a.reservePercent) + '% in reserve' : 'no reserve'} · ${a.maxConcurrent ? 'max ' + esc(a.maxConcurrent) + ' at once' : 'no concurrency cap'}</dd><dt>Activity</dt><dd>${esc(period)}</dd>${credits ? `<dt>Credits</dt><dd>${credits}</dd>` : ''}</dl></div>
+      <div class="lg-actions">${acts.join('')}</div></div>`;
+  }
+  function lgGroupHead(p, list) {
+    const serving = list.filter(a => a.active && lgReady(a)), out = list.filter(lgNeedsYou).length;
+    const bits = [`<b>${list.filter(lgReady).length} of ${list.length} ready</b>`, serving.length ? 'serving: ' + serving.map(a => esc(accountName(a))).join(', ') : '<span class="lg-warn">nothing serving</span>'];
+    if (out) bits.push(`<span class="lg-bad">${out} signed out</span>`);
+    return `<header class="lg-ghead"><h3><i class="lg-dot ${p}" aria-hidden="true"></i>${providerName(p)}</h3><span class="lg-gsum">${bits.join('<span class="lg-sep" aria-hidden="true">·</span>')}</span></header>`;
+  }
+  function lgGroupFoot(p) {
+    const pol = routing?.policies?.[p];
+    return `<footer class="lg-gfoot"><span class="lg-route">Routing${pol ? ': <b>' + esc(strategyLabels[pol.strategy] || 'Stay on current') + '</b>' : ''} <button type="button" class="lg-link" data-lg="routing">Change</button></span><label class="lg-switch"><input type="checkbox" role="switch" class="lg-swin" data-allow-credits="${p}" ${pol?.allowCredits ? 'checked' : ''} ${routing ? '' : 'disabled'}><span class="lg-sw" aria-hidden="true"></span>Use extra credits when every ${providerName(p)} account rests</label></footer>`;
   }
   function renderAccountRows() {
-    if(!$('accountRows'))return;
-    const list=accountsByProvider(selectedAccounts());$('accountCount').textContent=list.length;
-    const html=`<div class="cr-account-table"><div class="cr-account-head"><span>Account</span><span>Availability</span><span>5-hour window</span><span>7-day window</span><span>Other limits</span><span class="sr-only">Actions</span></div>${list.map(a=>{
-      const w=quotaWindows(a);
-      return `<article class="cr-account-row"><div><button class="cr-identity identity-button" data-manage="${esc(a.name)}">${identity(a)}</button>${quotaFreshness(a)}</div><div class="account-availability"><span class="cr-account-state ${available(a)?'ready':a.paused?'paused':a.state?.kind==='limited'||a.state?.kind==='unauthenticated'?'limited':'unknown'}">${esc(accountStatus(a))}</span>${limitNote(a)?`<small class="limit-note">${esc(limitNote(a))}</small>`:''}${creditBadge(a)}${a.nextUp&&available(a)?'<small class="next-badge">Next message</small>':''}${loginNote(a)}</div>${quotaCell(a,w.five,'5-hour window')}${quotaCell(a,w.seven,'7-day window')}<div class="other-quotas">${w.other.length?quotaCell(a,w.other[0],w.other[0].label)+(w.other.length>1?`<button class="cr-text-button" data-manage="${esc(a.name)}">+${w.other.length-1} more limits</button>`:''):quotaCell(a,null,'Other limits')}</div><button class="cr-icon" data-account-menu="${esc(a.name)}" aria-label="Manage ${esc(accountName(a))}">${ic('more')}</button></article>`;
-    }).join('')||'<div class="cr-empty">No accounts connected. Add an account to get started.</div>'}</div>`;
-    if(html!==accountSignature){
-      accountSignature=html;$('accountRows').innerHTML=html;
-      $('accountRows').querySelectorAll('[data-manage]').forEach(b=>b.onclick=()=>accountDetail(engine.state().accounts.find(a=>a.name===b.dataset.manage)));
-      $('accountRows').querySelectorAll('[data-account-menu]').forEach(b=>b.onclick=()=>{
-        const a=engine.state().accounts.find(a=>a.name===b.dataset.accountMenu);
-        openMenu(b,[{label:a.nextUp?'Next message':'Use for next message',icon:'up',disabled:!available(a)||a.nextUp,run:()=>mutate(b,'/api/accounts/active',{name:a.name},'Next account updated.')},{label:'Account details',icon:'user',run:()=>accountDetail(a)},{label:a.paused?'Resume account':'Pause account',icon:'repeat',run:()=>mutate(b,'/api/accounts/paused',{name:a.name,paused:!a.paused},a.paused?'Account resumed.':'Account paused.')}]);
-      });
+    if (!$('accountRows')) return;
+    const all = selectedAccounts(), providers = ['codex', 'claude'].filter(p => all.some(a => a.provider === p));
+    const ready = all.filter(lgReady).length, needs = all.filter(lgNeedsYou).length;
+    $('accountCount').textContent = all.length;
+    if ($('accountSub')) $('accountSub').textContent = all.length ? `${ready} ready${needs ? ' · ' + needs + ' need you to sign in' : ''}` : '';
+    const cmp = (x, y) => lgStatus(x).rank - lgStatus(y).rank || accountName(x).localeCompare(accountName(y), undefined, { numeric: true, sensitivity: 'base' }) || x.name.localeCompare(y.name);
+    const html = providers.length ? `<div class="lg"><div class="lg-thead" aria-hidden="true"><span>Status</span><span>Account</span><span>Usage</span><span>Back / resets</span><span>Sign-in</span><span></span></div>${providers.map(p => {
+      const list = all.filter(a => a.provider === p).sort(cmp);
+      return `<section class="lg-group" aria-label="${providerName(p)} accounts">${lgGroupHead(p, list)}<ul class="lg-list">${list.map(a => lgRow(a)).join('')}</ul>${lgGroupFoot(p)}</section>`;
+    }).join('')}</div>` : '<div class="cr-empty">No accounts connected. Add an account to get started.</div>';
+    if (html !== accountSignature) {
+      const focusKey = document.activeElement?.dataset?.fk || (document.activeElement?.dataset?.allowCredits && 'c-' + document.activeElement.dataset.allowCredits);
+      accountSignature = html; $('accountRows').innerHTML = html;
+      wireCreditSwitches($('accountRows'));
+      if (focusKey) [...$('accountRows').querySelectorAll('[data-fk],[data-allow-credits]')].find(el => (el.dataset.fk || 'c-' + el.dataset.allowCredits) === focusKey)?.focus({ preventScroll: true });
     }
     renderAnalytics();
   }
-  async function mutate(button,url,body,message) {button.disabled=true;try{await json(url,body);await engine.pollAccounts();if(section==='accounts')await loadAnalytics();toast(message);return true;}catch(e){toast(e.message);return false;}finally{if(button.isConnected)button.disabled=false;}}
-  function renderRouting() {
-    if(!$('accountRouting'))return;
-    $('accountRouting').innerHTML=`<div class="routing-summary">${ic('repeat')}<span>Account routing${routing?' · '+[...new Set(selectedAccounts().map(a=>a.provider))].map(p=>providerName(p)+': '+(strategyLabels[routing.policies?.[p]?.strategy]||'Stay on current')).join(' · '):''}</span><button class="cr-text-button" id="manageRouting">Manage routing</button></div>`;
-    on('manageRouting',()=>settings('routing'));
-    $('accountRouting').insertAdjacentHTML('beforeend',creditSwitches('accounts'));
-    wireCreditSwitches($('accountRouting'));
+  function lgToggle(name) {
+    accountOpen = accountOpen === name ? '' : name;
+    renderAccountRows();
+    $('accountRows').querySelector(`[data-fk="t-${CSS.escape(name)}"]`)?.focus({ preventScroll: true });
   }
+  async function removeAccountFlow(a, button) {
+    const confirmed = await engine.confirm({ title: 'Remove ' + accountName(a) + '?', message: 'This removes the saved login from the panel. Future attempts will use the remaining accounts.', confirmText: 'Remove account', danger: true });
+    return confirmed ? mutate(button, '/api/accounts/remove', { name: a.name }, 'Account removed.') : false;
+  }
+  function lgAct(kind, a, el) {
+    switch (kind) {
+      case 'toggle': return lgToggle(a.name);
+      case 'next': return mutate(el, '/api/accounts/active', { name: a.name }, 'Next account updated.');
+      case 'pause': return mutate(el, '/api/accounts/paused', { name: a.name, paused: !a.paused }, a.paused ? 'Account resumed.' : 'Account paused.');
+      case 'details': return accountDetail(a);
+      case 'login': return engine.accountAction('login', a, el);
+      case 'force': case 'consent': case 'design': return engine.accountAction(kind, a, el);
+      case 'remove': return removeAccountFlow(a, el);
+      case 'routing': return settings('routing');
+      case 'menu': {
+        const st = lgStatus(a), open = accountOpen === a.name;
+        return openMenu(el, [
+          { label: a.nextUp ? 'Next message' : 'Use for next message', icon: 'up', disabled: !lgReady(a) || a.nextUp, run: () => lgAct('next', a, el) },
+          { label: a.paused ? 'Resume account' : 'Pause account', icon: 'repeat', run: () => lgAct('pause', a, el) },
+          { label: st.k === 'out' || st.k === 'signing' ? 'Sign in' : 'Sign in again', icon: 'key', run: () => lgAct('login', a, el) },
+          { label: open ? 'Hide details' : 'Show details', icon: 'chevron', run: () => lgToggle(a.name) },
+          { label: 'Rename & advanced…', icon: 'edit', run: () => accountDetail(a) },
+          { label: 'Remove account', icon: 'trash', danger: true, run: () => lgAct('remove', a, el) },
+        ]);
+      }
+    }
+  }
+  // Delegated once: the rows are rebuilt on every poll, the host is not.
+  function wireLedger(host) {
+    host.addEventListener('click', e => {
+      const el = e.target.closest('[data-lg]');
+      const find = n => engine.state().accounts.find(a => a.name === n);
+      if (el) { const a = find(el.dataset.n); if (a || el.dataset.lg === 'routing') lgAct(el.dataset.lg, a, el); return; }
+      // Anywhere else on a row opens it, like the account button does.
+      const row = e.target.closest('.lg-row');
+      if (row && !e.target.closest('a,button,input,select,label,.lg-detail')) lgToggle(row.closest('.lg-item').dataset.account);
+    });
+  }
+  async function mutate(button,url,body,message) {button.disabled=true;try{await json(url,body);await engine.pollAccounts();if(section==='accounts')await loadAnalytics();toast(message);return true;}catch(e){toast(e.message);return false;}finally{if(button.isConnected)button.disabled=false;}}
   // One switch per provider, off until a person turns it on. Off means a used-up
   // plan stops or moves the work; on means it continues on paid usage.
   function creditSwitches(where){
@@ -972,7 +1158,7 @@ window.createControlRoom = function (engine) {
   function wireCreditSwitches(host){
     host.querySelectorAll('[data-allow-credits]').forEach(input=>input.onchange=async()=>{
       const provider=input.dataset.allowCredits,on=input.checked;input.disabled=true;
-      try{routing=await json('/api/accounts/routing',{provider,allowCredits:on});await engine.pollAccounts();renderRouting();renderAccountRows();toast(on?providerName(provider)+' will continue on extra credits.':providerName(provider)+' stops at the plan limit.');}
+      try{routing=await json('/api/accounts/routing',{provider,allowCredits:on});await engine.pollAccounts();renderAccountRows();toast(on?providerName(provider)+' will continue on extra credits.':providerName(provider)+' stops at the plan limit.');}
       catch(err){input.checked=!on;toast(err.message);}
       finally{input.disabled=false;}
     });
@@ -986,12 +1172,7 @@ window.createControlRoom = function (engine) {
     d.querySelector('[data-pause]').onclick=async e=>{if(await mutate(e.target,'/api/accounts/paused',{name:a.name,paused:!a.paused},a.paused?'Account resumed.':'Account paused.'))d.close();};
     d.querySelector('[data-next]').onclick=e=>mutate(e.target,'/api/accounts/active',{name:a.name},'Next account updated.');
     d.querySelectorAll('[data-action]').forEach(b=>b.onclick=async()=>{const action=b.dataset.action;
-      if(action==='remove'){
-        const confirmed=await engine.confirm({title:'Remove '+accountName(a)+'?',message:'This removes the saved login from the panel. Future attempts will use the remaining accounts.',confirmText:'Remove account',danger:true});
-        if(!confirmed)return;
-        if(await mutate(b,'/api/accounts/remove',{name:a.name},'Account removed.'))d.close();
-        return;
-      }
+      if(action==='remove'){if(await removeAccountFlow(a,b))d.close();return;}
       if(action==='login')d.close();engine.accountAction(action,a,b);
     });
     d.querySelector('form').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;try{await json('/api/accounts/label',{name:a.name,label:$('accountLabel').value});await engine.pollAccounts();a=engine.state().accounts.find(x=>x.name===a.name)||a;d.querySelector('.detail-identity').innerHTML=identity(a);$('accountNameStatus').textContent='Account name saved.';renderSendAccounts();}catch(err){$('accountNameStatus').textContent=err.message;}finally{b.disabled=false;}};

@@ -155,6 +155,7 @@ interface PendingLogin {
   relogin?: string;
   expectedEmail?: string;
   originalOauthAccount?: unknown;
+  startedAt: number;
 }
 
 /** Per-turn overrides chosen in the UI. */
@@ -2008,6 +2009,15 @@ export class SessionManager {
     return { name, email: identity.email, displayName: identity.displayName };
   }
 
+  /** Config dirs with a sign-in under way now, mapped to its start (epoch ms).
+   *  Only re-logins appear: onboarding (Claude or ChatGPT) logs into a pending
+   *  dir that is not an account yet, so there is no row to mark. In-memory. */
+  signingInConfigDirs(): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const p of this.pendingLogins.values()) if (p.relogin) out.set(p.configDir, Math.min(p.startedAt, out.get(p.configDir) ?? Infinity));
+    return out;
+  }
+
   /** Start an in-panel ChatGPT (Codex) device-auth login. Spawns
    *  `codex login --device-auth` under a fresh CODEX_HOME and scrapes the sign-in
    *  URL + one-time code it prints. Unlike the Claude flow there's no code to
@@ -2113,7 +2123,7 @@ export class SessionManager {
     if(relogin){try{originalOauthAccount=JSON.parse(readFileSync(join(configDir,'.claude.json'),'utf8')).oauthAccount;}catch{}}
     const child = (this.opts.loginSpawnFn ?? defaultLoginSpawn)(configDir, this.opts.claudePath);
     const pending: PendingLogin = {
-      configDir, child, buf: '', relogin, expectedEmail, originalOauthAccount,
+      configDir, child, buf: '', relogin, expectedEmail, originalOauthAccount, startedAt: Date.now(),
       timer: setTimeout(() => this.cancelAccountLogin(loginId), 10 * 60_000), // abandon after 10 min
     };
     this.pendingLogins.set(loginId, pending);

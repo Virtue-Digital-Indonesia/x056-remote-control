@@ -57,16 +57,16 @@ const shotDir = '/tmp/x056-refinement-check'; fs.mkdirSync(shotDir,{recursive:tr
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`no horizontal overflow at ${width}`);
   await page.screenshot({path:shotDir+`/modal-${width}.png`});await close();
   await nav('crAccountsTab');await page.waitForFunction(()=>document.getElementById('accountExport')&&!document.getElementById('accountExport').disabled);await wait();
-  assert.equal(await page.locator('.cr-account-row').count(),3);assert.match(await page.locator('.cr-account-row').filter({hasText:'primary@example.test'}).textContent(),/1%/);assert.match(await page.locator('.cr-account-row').filter({hasText:'ChatGPT'}).textContent(),/50%/);
+  assert.equal(await page.locator('.lg-item').count(),3);assert.match(await page.locator('.lg-item').filter({hasText:'primary@example.test'}).textContent(),/1%/);assert.match(await page.locator('.lg-item').filter({hasText:'ChatGPT'}).textContent(),/50%/);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`accounts no overflow at ${width}`);
   await page.screenshot({path:shotDir+`/accounts-${width}.png`,fullPage:true});await nav('crBoardTab');
  }
  await nav('crAccountsTab');await page.waitForFunction(()=>!document.getElementById('accountExport').disabled);
- await page.locator('#accountProvider [data-value=claude]').click();await page.waitForFunction(()=>!document.getElementById('accountExport').disabled);assert.equal(await page.locator('.cr-account-row').count(),2);
+ await page.locator('#accountProvider [data-value=claude]').click();await page.waitForFunction(()=>!document.getElementById('accountExport').disabled);assert.equal(await page.locator('.lg-item').count(),2);
  await page.locator('#accountDays [data-value="30"]').click();await page.waitForFunction(()=>document.querySelectorAll('[data-day]').length===30);assert.equal(await page.locator('[data-day]').count(),30);
- await page.locator('[data-manage=primary]').first().click();await page.locator('[data-pause]').click();await page.waitForSelector('#accountDetail',{state:'detached'});await page.waitForTimeout(600);
- assert.match(await page.locator('.cr-account-row').filter({hasText:'primary@example.test'}).textContent(),/Paused/);
- await page.locator('[data-manage=primary]').first().click();await page.locator('[data-pause]').click();await page.waitForSelector('#accountDetail',{state:'detached'});
+ await page.locator('[data-lg=toggle][data-n=primary]').click();await page.locator('[data-lg=pause][data-n=primary]').click();await page.waitForFunction(()=>/Paused/.test(document.querySelector('.lg-item[data-account=primary]').textContent));await page.waitForTimeout(600);
+ assert.match(await page.locator('.lg-item').filter({hasText:'primary@example.test'}).textContent(),/Paused/);
+ await page.locator('[data-lg=pause][data-n=primary]').click();await page.waitForFunction(()=>!/Paused/.test(document.querySelector('.lg-item[data-account=primary]').textContent));
  await page.locator('#manageRouting').click();let policyForm=page.locator('.routing-policy[data-provider=claude]');await policyForm.locator('[data-strategy]').selectOption('wait');await policyForm.locator('.cr-primary').click();await page.waitForFunction(()=>document.querySelector('.routing-policy[data-provider=claude] [data-save-status]').textContent==='Routing saved');await page.reload();await page.waitForSelector('.cr-task');await nav('crAccountsTab');await page.locator('#manageRouting').click();await page.waitForSelector('.routing-policy');policyForm=page.locator('.routing-policy[data-provider=claude]');assert.equal(await policyForm.locator('[data-strategy]').inputValue(),'wait');await policyForm.locator('[data-strategy]').selectOption('sticky');await policyForm.locator('.cr-primary').click();await page.waitForFunction(()=>document.querySelector('.routing-policy[data-provider=claude] [data-save-status]').textContent==='Routing saved');await page.locator('[data-close-settings]').click();
  const download=page.waitForEvent('download');await page.locator('#accountExport').click();const file=await download;const path=await file.path();assert.match(fs.readFileSync(path,'utf8'),/account,provider,model/);
  await page.locator('#accountAdd').click();assert.equal(await page.locator('#addAcctPop').isVisible(),true);await page.keyboard.press('Escape');
@@ -75,7 +75,7 @@ const shotDir = '/tmp/x056-refinement-check'; fs.mkdirSync(shotDir,{recursive:tr
  assert.equal(await page.locator('#prompt').inputValue(),'');
  await close();await nav('crAccountsTab');await page.waitForFunction(()=>!document.getElementById('accountExport').disabled);
  await page.route('**/api/accounts/analytics?**',route=>route.fulfill({status:503,json:{message:'Temporary fixture outage'}}));
- await page.locator('#accountRefresh').click();await page.waitForFunction(()=>document.getElementById('accountStatus').textContent.includes('Temporary fixture outage'));assert.equal(await page.locator('#accountExport').isDisabled(),true);assert.equal(await page.locator('.cr-account-row').count(),3);
+ await page.locator('#accountRefresh').click();await page.waitForFunction(()=>document.getElementById('accountStatus').textContent.includes('Temporary fixture outage'));assert.equal(await page.locator('#accountExport').isDisabled(),true);assert.equal(await page.locator('.lg-item').count(),3);
  assert.deepEqual(errors,[]);
  await browser.close();console.log('PASS: modes, persistence, conversation state, responsive layout, account analytics/routing, onboarding, and real HTTP/SSE send.');
 })().catch(e=>{console.error(e);process.exit(1)});

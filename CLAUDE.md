@@ -1865,6 +1865,44 @@ tiers THERE, and keep `test/notices.test.ts` in step.
   boot. The tab title shows "(N) " for what needs you; the app badge is the
   bell count.
 
+## Connected accounts: the Ledger (2026-11-13)
+
+Efran found the six-column accounts table unreadable and picked draft A
+"Ledger" of four (`design/panel-drafts/accounts-table-2026-11-13/`, published
+on Think). `renderAccountRows` and the separate routing / Extra credits card are
+gone; the `lg*` functions in `control-room.js` render it.
+
+- **Shape.** One section per provider (ChatGPT first, `account-provider-sort`
+  asserts it), a header line ("3 of 8 ready · serving: X · N signed out"), one
+  fixed-height row per account sorted by state, and a footer with the routing
+  summary (Change -> `settings('routing')`) and that provider's extra-credits
+  switch (`data-allow-credits`, same `/api/accounts/routing`). Layout follows
+  the SECTION's width, not the viewport: under ~800 px rows go two-line.
+- **States each get their own mark and word**: Serving (`active`, green edge),
+  Ready, Resting (amber, "back ~17:36 / in 1 h 36 m", estimated says so),
+  Signed out (red, a Sign in button on the row), Signing in (`signingIn`,
+  Continue), Paused, Not checked yet (never green), Preparing
+  (`notReadyReason`). Usage shows only the windows that apply, the binding one
+  heavy; stale or failed reads dim the bars and say "read 5 d ago" in the
+  time cell. Sign-in lifetime shows only at <= 10 days.
+- **Actions.** Click a row for the inline detail (all windows, read age,
+  error, retry, capacity, period activity) and every action: next message,
+  pause/resume, sign in, override limit, design access + login, remove (shared
+  `removeAccountFlow`). Rename stays in the old `accountDetail` dialog
+  ("Rename & details…"). The ⋯ menu repeats the main ones on desktop.
+- **New row fields** (GET /api/accounts, all optional, cheap reads):
+  `signingIn` + `signingInSince` (a Claude RE-login in flight,
+  `SessionManager.signingInConfigDirs()`; onboarding logs into a pending dir
+  that is not a row yet), `notReadyReason` (the router's adapter string, e.g.
+  Codex indexing), `plan` (Claude `subscriptionType` from the already-read
+  credentials file; Codex `planType` from the usage reading).
+- Tests: `test/accounts-ledger-fields.test.ts`, browser `accounts-ledger.cjs`
+  (grouping, serving mark, signed-out button, expansion aria, one row height,
+  no overflow at 390) plus the updated `account-*` tests. `control-room.cjs`,
+  `refinement.cjs`, `refinement-details.cjs`, `workspace-enhancements.cjs` and
+  `conversation-bubbles.cjs` already failed on main before this (chat-mode and
+  menu assertions), unrelated to the table.
+
 ## Per-conversation worktrees (2026-11-13)
 
 Two chats on one repository (Valid Workspace BE and FE, say) shared ONE checkout

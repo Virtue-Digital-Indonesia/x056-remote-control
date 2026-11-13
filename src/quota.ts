@@ -28,6 +28,8 @@ export interface Usage {
    *  credits (reported beside the rate limits by the app server) or Claude's
    *  extra usage. Absent when the provider did not say. */
   credits?: { available: boolean; unlimited?: boolean; balance?: number | null };
+  /** The plan label the provider reports beside the meters (Codex `planType`, e.g. "team"). */
+  planType?: string;
   /** The provider's own word for why it stopped serving, when it stopped. */
   limitReachedType?: string | null;
 }
