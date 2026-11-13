@@ -1865,6 +1865,84 @@ tiers THERE, and keep `test/notices.test.ts` in step.
   boot. The tab title shows "(N) " for what needs you; the app badge is the
   bell count.
 
+## Per-conversation worktrees (2026-11-13)
+
+Two chats on one repository (Valid Workspace BE and FE, say) shared ONE checkout
+and collided: dirty trees, stashes, commits on the wrong branch. A conversation
+can now ask for its own `git worktree`. Opt-in, never automatic.
+
+- **Gateway-owned, NOT the CLI's `--worktree`.** That flag moves the cwd inside
+  the CLI, so the transcript would be filed under a directory the gateway never
+  passed, and `checkClaudeTranscript` (keyed by the cwd the gateway handed over)
+  would call every resume "missing". Here the gateway picks the path and passes
+  it as the process cwd, so launch, resume, transcript lookup and Codex
+  `thread/start` all see one stable directory. `server/worktree.ts` is the
+  module; every git call is `execFile` with an argument array (never a shell),
+  30 s timeout, asynchronous.
+- **State**: `Conversation.worktree {path, branch, baseRef, createdAt}`
+  (`projects.json`, copied into conversation rows). `SessionManager.launch()`
+  asks `conversationWorktree(pid, sid)` first and replaces whatever cwd its
+  caller computed, so `continueSession`, queue drains, cron, limit-resume and
+  every resend land in the worktree; the path is used only while it stays
+  under the project folder (`worktreeInside`). Delegates of that conversation
+  (same project) run in it (`startDelegate`). The agent tree payload carries
+  `worktree` and shows a "worktree · branch" chip; the header shows the branch
+  on the project line (`#wtChip`, `updateTitle` in `control-room.js`).
+- **Creation** happens at the first turn of a NEW conversation that asked:
+  `start()` only PLANS (`planWorktree`: `<repo>/.claude/worktrees/rc-<id8>`,
+  branch `rc/<slug>-<id8>`, slug = `[a-z0-9-]` from the title, so spaces,
+  quotes and leading dashes cannot reach git) and refuses early with "not a
+  git repository" when the project folder's `.git` is not a directory (a
+  linked worktree or a submodule is refused too: the repository ROOT is
+  required). The git run is inside the turn's async part (`runWithTree` in
+  `launch`): `rev-parse` the base (`HEAD` pinned to its commit, stored as
+  `baseRef`), `.claude/worktrees/` added to `.git/info/exclude` (not
+  `.gitignore`, and not at all when already ignored), then `worktree add -b`.
+  A failure fails THAT turn with git's own text (`session_error`) and spawns
+  no CLI; a retry (the next message) finds a half-made branch and reuses it.
+  The main checkout is never touched: no checkout, reset, stash or clean.
+  Both providers work (cwd is just a path); an existing conversation can not
+  be given a worktree later (no migration of a live transcript).
+- **Opt-in surfaces**: the panel's blank composer shows "Isolated git
+  worktree" (`#wtOptRow`) only for a NEW conversation in a project whose row
+  says `isGit` (`.git` directory, cached 30 s), unchecked, sent as
+  `worktree: true` on `POST /api/sessions`. MCP `send_message {worktree}`
+  (new conversation only) rides `POST /api/conversations/send` ->
+  `TurnRunOptions.worktree` -> approval -> `start()`; it is NOT part of the
+  "must choose" guard (`new-conversation-guard.ts` is unchanged) and a
+  non-git project is a 400 before anything is queued. The project-spaces
+  `newWork` flow has no checkbox yet (the server handles it: `start()` sets
+  the worktree after `prepareProjectWork`).
+- **Lifecycle: never automatic.** Archive and delete of a conversation leave
+  the worktree and its branch. `GET /api/conversations/worktree` reports
+  `{exists, clean, changes[], unmerged[]}` (unmerged = commits on the branch
+  that no other branch, remote or tag holds; NOT `--all`, which counts the
+  worktree's own HEAD). `POST /api/conversations/worktree/remove {projectId,
+  sessionId, discard?, confirmUnmerged?}` runs `git worktree remove` (never
+  `--force` unless `discard: true`), keeps the branch, clears
+  `conversation.worktree` (the conversation then uses the project folder; its
+  transcript is relinked by `checkClaudeTranscript`). Dirty without `discard`,
+  or unmerged commits without `confirmUnmerged`, is a 400; a running or
+  background-working conversation is 409. Panel: "Remove worktree..." in the
+  conversation menu (control room `rowConversationMenu`, and the legacy
+  sidebar menu); the dialog lists unmerged commits and offers a labelled
+  "Discard these uncommitted changes" box that must be ticked when dirty.
+- **Storage sweeper**: a linked worktree was already M3 material (and
+  protected by the project-level busy check and live processes). New: the
+  `conversationWorktrees` option (`SessionManager.conversationWorktrees()`)
+  protects a conversation's own worktree (and anything inside it, such as its
+  `node_modules`) while the conversation runs or has background work, and for
+  `SWEEP_IDLE.worktree` (30 days) after its last activity; an unreadable
+  list fails the run closed like the other live-use sources.
+- **Known limits**: Claude's auto-memory for the project is keyed by cwd, so a
+  worktree conversation starts with an empty per-directory memory (the
+  gateway's own memory store is unaffected); the file browser and the
+  workspace routes still resolve relative paths against the PROJECT folder;
+  `.env` and other untracked files of the main checkout are not in a new
+  worktree. Tests: `test/worktree.test.ts` (real temporary repos),
+  `test/storage-sweeper.test.ts`, browser `worktree-toggle.cjs` (fixture with
+  `X056_TEST_GIT=1`).
+
 ## Scheduled tasks (cron)
 
 A conversation can schedule a prompt to be sent on a repeating schedule, via the

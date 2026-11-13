@@ -430,3 +430,4 @@ dialog.modern-prompt:has(.action-detail){width:min(840px,calc(100vw - 32px))}
 }
 @media(max-width:650px){#crArtifacts .artifact-grid{grid-template-columns:minmax(0,1fr)}}
 .login-note{display:block;font-size:10px;line-height:1.5;color:var(--faint);margin-top:5px;overflow-wrap:anywhere}.login-note.soon{color:var(--amber)}#accountDetail>.login-note{font-size:11px;margin:10px 0 0}
+.project-heading .wt-chip{display:inline-block;vertical-align:middle;max-width:70%;margin-left:8px;padding:0 8px;border:1px solid var(--border);border-radius:999px;font:400 11px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}.project-heading .wt-chip[hidden]{display:none}

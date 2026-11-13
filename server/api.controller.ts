@@ -1,3 +1,4 @@
+import { gitRootProblem } from './worktree.js';
 import { messageImages, uploadImage } from './message-images.js';
 import { ConversationJournal } from './conversation-journal.js';
 import { lookupMessageReply } from './message-reply.js';
@@ -129,6 +130,8 @@ interface SendBody {
   projectId?: string;
   sessionId?: string; // the conversation a queued follow-up is for
   interactive?: boolean;
+  /** A NEW conversation in a git project asks for its own worktree (opt-in). */
+  worktree?: boolean;
   /** The `at` of the question card this message answers (sent by the panel's card). */
   answersQuestionAt?: string;
 }
@@ -365,7 +368,7 @@ export class ApiController {
     // it into the command's arguments and break the invocation.
     const isSlashCommand = (body.prompt ?? '').trimStart().startsWith('/');
     if (body.interactive !== false && !isSlashCommand) prompt = withAskInstructions(prompt);
-    return { prompt, opts: { fileRefs: body.fileRefs, requestId: body.requestId, model: body.model, effort: body.effort, speed: body.speed, account:body.account, useReserve:body.useReserve, ...answersQuestionAt(body) } };
+    return { prompt, opts: { fileRefs: body.fileRefs, requestId: body.requestId, model: body.model, effort: body.effort, speed: body.speed, account:body.account, useReserve:body.useReserve, ...(body.worktree === true ? { worktree: true as const } : {}), ...answersQuestionAt(body) } };
   }
 
   @Post('sessions')
@@ -597,6 +600,26 @@ export class ApiController {
     if (!body?.projectId || !body?.sessionId || typeof body.title !== 'string' || !body.title.trim() || body.title.length > 300) throw new BadRequestException('projectId, sessionId and a title of 1–300 characters required');
     this.manager.renameConversation(body.projectId, body.sessionId, body.title);
     return { ok: true };
+  }
+
+  /** State of a conversation's own git worktree: dirty files, commits no other branch holds. */
+  @Get('conversations/worktree')
+  async conversationWorktree(@Query('projectId') projectId?: string, @Query('sessionId') sessionId?: string): Promise<unknown> {
+    if (!projectId || !sessionId) throw new BadRequestException('projectId and sessionId required');
+    try { return await this.manager.worktreeStatus(projectId, sessionId); }
+    catch (err) { throw new BadRequestException((err as Error).message); }
+  }
+
+  /** Removes the worktree checkout (the branch stays). Never forced unless `discard: true`. */
+  @Post('conversations/worktree/remove')
+  @HttpCode(200)
+  async removeConversationWorktree(@Body() body: { projectId?: string; sessionId?: string; discard?: boolean; confirmUnmerged?: boolean }): Promise<unknown> {
+    if (!body?.projectId || !body?.sessionId) throw new BadRequestException('projectId and sessionId required');
+    try { return await this.manager.removeConversationWorktree(body.projectId, body.sessionId, { discard: body.discard === true, confirmUnmerged: body.confirmUnmerged === true }); }
+    catch (err) {
+      if (err instanceof BusyError) throw new ConflictException('busy');
+      throw new BadRequestException((err as Error).message);
+    }
   }
 
   @Post('conversations/outcome/dismiss')
@@ -896,7 +919,7 @@ export class ApiController {
    *  moves, the panel's "current" selection. */
   @Post('conversations/send')
   @HttpCode(200)
-  async conversationSend(@Body() body: { projectId?: string; sessionId?: string; prompt?: string; provider?: string; title?: string; model?: string; effort?: string; speed?: string; interactive?: boolean; from?: string; helpers?: HelperPatch; steer?: boolean; confirmRelay?: boolean }):
+  async conversationSend(@Body() body: { projectId?: string; sessionId?: string; prompt?: string; provider?: string; title?: string; model?: string; effort?: string; speed?: string; interactive?: boolean; from?: string; helpers?: HelperPatch; steer?: boolean; confirmRelay?: boolean; worktree?: boolean }):
     Promise<({ mode: 'auto'; sessionId: string; queued: boolean; steered?: boolean; messageId: string } & RelayReceipt) | { mode: 'approval'; approvalId: string; messageId?: string; steer?: boolean }> {
     if (!body?.projectId) throw new BadRequestException('projectId required');
     if (!body?.prompt) throw new BadRequestException('prompt required');
@@ -923,7 +946,13 @@ export class ApiController {
     // `from` is the CALLING conversation, supplied by the per-turn MCP config
     // rather than the model, so a caller cannot disown its own chain by leaving
     // it out — an external client (Claude Desktop) genuinely has none.
-    const opts = { model: body.model, effort: body.effort, speed: body.speed, interactive: body.interactive, from: body.from, ...(provider ? { provider } : {}), ...(title ? { title } : {}), ...(body.helpers ? { helpers: body.helpers } : {}) };
+    const opts = { model: body.model, effort: body.effort, speed: body.speed, interactive: body.interactive, from: body.from, ...(provider ? { provider } : {}), ...(title ? { title } : {}), ...(body.helpers ? { helpers: body.helpers } : {}), ...(body.worktree === true && !body.sessionId ? { worktree: true as const } : {}) };
+    // Not part of the mandatory "must choose" guard: refuse early only when the project is no git repository.
+    if (opts.worktree) {
+      const proj = this.manager.listProjects().projects.find((p) => p.id === body.projectId);
+      const problem = proj?.cwd ? gitRootProblem(proj.cwd) : 'this project has no working directory';
+      if (problem) throw new BadRequestException(`worktree: ${problem}`);
+    }
     // Confirms a relay checkpoint (every RELAY_HOP_LIMIT hops); ignored when none is due.
     const relay = { ...opts, confirmRelay: body.confirmRelay === true };
     try { this.manager.validateConversationRunPrefs(body.projectId, body.sessionId, opts); if (body.helpers) this.manager.checkHelperPatch(body.helpers); }

@@ -241,6 +241,7 @@ export function buildModule(cfg: GatewayConfig): unknown {
     dind: true,
     activity: storageActivity(manager, cron),
     projects: () => manager.listProjects().projects.flatMap((p) => (p.kind !== 'chat' && p.cwd ? [{ id: p.id, cwd: p.cwd }] : [])),
+    conversationWorktrees: () => manager.conversationWorktrees(),
     emit: (kind, data) => manager.broadcast(kind, data),
     ...cfg.storage,
   });

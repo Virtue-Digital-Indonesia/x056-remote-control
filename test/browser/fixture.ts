@@ -58,6 +58,19 @@ if (process.env.X056_TEST_CODEX_TIERS === '1') {
   ] }));
   projects.addConversation(p2.id, randomUUID(), 'Speed ChatGPT chat', 'codex');
 }
+// X056_TEST_GIT=1: a real git project (new conversations may ask for a worktree)
+// holding one conversation that already has one (the header chip, Remove worktree).
+if (process.env.X056_TEST_GIT === '1') {
+  const repo = join(dir, 'billing-api');
+  mkdirSync(repo);
+  const g = (...a: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', ...a], { cwd: repo, stdio: 'pipe' });
+  g('init', '--initial-branch=main'); writeFileSync(join(repo, 'README.md'), 'billing\n'); g('add', '.'); g('commit', '-m', 'init');
+  const pg = projects.create('Billing API', repo);
+  const sid = randomUUID(), id8 = sid.slice(0, 8), path = join(repo, '.claude', 'worktrees', 'rc-' + id8), branch = 'rc/fix-invoice-rounding-' + id8;
+  g('worktree', 'add', '-b', branch, '--', path, 'HEAD');
+  projects.addConversation(pg.id, sid, 'Fix invoice rounding', 'claude', 'manual', { path, branch, baseRef: 'HEAD', createdAt: Date.now() });
+  projects.addConversation(pg.id, randomUUID(), 'Plain conversation', 'claude');
+}
 if (many) {
   registry.markOk('backup');
   projects.addConversation(p2.id,randomUUID(),'ChatGPT research notes','codex');

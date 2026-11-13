@@ -1243,6 +1243,7 @@
       var m = t.main, li = el('li', 'at-node main'); li.setAttribute('aria-label', 'Main session');
       add(li, add(el('div', 'at-node-title'), el('span', '', mainModel + ' · main session')));
       add(li, el('div', 'at-sub', 'plans + decides'));
+      if (t.worktree) { var wtc = el('div', 'at-chip wt', 'worktree · ' + t.worktree.branch); wtc.title = 'Isolated git worktree: ' + t.worktree.path; add(li, wtc); }
       var eff = add(el('span', 'v'), m.effort ? effortBar(m.effort) : null, el('span', 'at-eff-label', m.effort || 'default'));
       add(li, row('', 'effort', eff));
       if (m.pickedBy) add(li, el('div', 'at-chip jev', 'picked by ' + (m.pickedBy === 'openai' ? 'OpenAI Decisions' : 'Jev') + (m.lean ? ' · lean ' + m.lean : '')));
