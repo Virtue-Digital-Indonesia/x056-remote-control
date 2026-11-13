@@ -50,7 +50,7 @@ describe('one-shot Claude argv (startTurn)', () => {
   it('places --disallowedTools right before the session flag (new)', async () => {
     const argv = await argvOf({ disallowedTools: ['Bash', 'Edit'], subagents: '{"x":{}}' });
     expect(argv).toEqual([
-      '-p', '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions',
+      '-p', '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', '--permission-prompts', 'none', '--include-partial-messages',
       '--model', 'opus', '--effort', 'high', '--agents', '{"x":{}}',
       '--disallowedTools', 'Bash,Edit', '--session-id', 'sid-1', '--', 'FAST go',
     ]);

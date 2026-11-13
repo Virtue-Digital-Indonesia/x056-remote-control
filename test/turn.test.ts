@@ -21,7 +21,7 @@ describe('startTurn', () => {
     const init = events[0] as { argv: string[]; config_dir: string };
     expect(init.config_dir).toBe('/tmp/cfg-a');
     expect(init.argv).toEqual([
-      '-p', '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions',
+      '-p', '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', '--permission-prompts', 'none', '--include-partial-messages',
       '--session-id', 'sid-1', '--', 'FAST task',
     ]);
     expect(events.map((e) => e.type)).toEqual(['system', 'assistant', 'result']);
@@ -107,7 +107,7 @@ describe('startTurn model/effort flags', () => {
     await h.done;
     const argv = (events[0] as { argv: string[] }).argv;
     expect(argv).toEqual([
-      '-p', '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions',
+      '-p', '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', '--permission-prompts', 'none', '--include-partial-messages',
       '--model', 'opus', '--effort', 'high', '--session-id', 'sid-me', '--', 'FAST go',
     ]);
   });

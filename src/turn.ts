@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import type { RawEvent } from './types.js';
+import { partialMessagesEnabled, permissionPromptsArgs } from './stream-delta.js';
 
 export interface TurnExit {
   code: number | null;
@@ -84,6 +85,8 @@ export interface TurnOptions {
    * calls this — its process is gone by then.
    */
   onIdleEvent?: (e: RawEvent) => void;
+  /** Live `stream_event` partials (Claude `--include-partial-messages`). They go ONLY here: never to onEvent / onIdleEvent, so the failover classifier, metrics and tap never see them. */
+  onDelta?: (e: RawEvent) => void;
   /** Lifecycle only; never enters transcript/classification. */
   onProviderActivity?: (state: { active: boolean; parentActive: boolean; agents: number; tasks: number }) => void;
 }
@@ -174,12 +177,14 @@ export function disallowedToolsArgs(list: string[] | undefined): string[] {
   return tools.length ? ['--disallowedTools', tools.join(',')] : [];
 }
 
-export function startTurn(opts: TurnOptions): TurnHandle {
-  const args = [
+export function oneShotClaudeArgs(opts: TurnOptions, env: NodeJS.ProcessEnv = process.env): string[] {
+  return [
     '-p',
     '--output-format', 'stream-json',
     '--verbose',
     '--dangerously-skip-permissions',
+    ...permissionPromptsArgs(env),
+    ...(partialMessagesEnabled(env) ? ['--include-partial-messages'] : []),
     ...(opts.appendSystemPrompt ? ['--append-system-prompt', opts.appendSystemPrompt] : []),
     // Extra MCP config MERGES with the session's own servers (no --strict-mcp-config).
     ...(opts.mcp ? ['--mcp-config', opts.mcp.configPath] : []),
@@ -195,11 +200,16 @@ export function startTurn(opts: TurnOptions): TurnHandle {
     '--',
     opts.prompt,
   ];
+}
+
+export function startTurn(opts: TurnOptions): TurnHandle {
+  const args = oneShotClaudeArgs(opts);
+  const partials = partialMessagesEnabled();
   return spawnJsonlTurn(
     opts.claudePath ?? opts.binPath ?? 'claude',
     args,
     opts.cwd,
     { ...process.env, CLAUDE_CONFIG_DIR: opts.configDir },
-    opts.onEvent,
+    partials ? (e) => { if (e.type === 'stream_event') { try { opts.onDelta?.(e); } catch { /* never break the stream */ } } else opts.onEvent(e); } : opts.onEvent,
   );
 }

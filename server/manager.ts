@@ -51,6 +51,7 @@ import { ProjectRegistry, ProjectConflict, validateModeDefaults, requireWorkspac
 import { adoptFromInteractive, listInteractiveSessions, type AvailableSession } from './discover.js';
 import { runSession, type RunControl, type SessionResult } from '../src/failover.js';
 import { PersistentTurns, type IdleSource } from '../src/persistent.js';
+import { DeltaCoalescer } from '../src/stream-delta.js';
 import { LimitResumeScheduler, continueText, failedTaskOf, isResend, mergeVerdicts, stoppedAgentsLine, untilOf, NO_RESET_FALLBACK_S, type EndReason, type LimitResumeRecord, type LimitWatch } from './limit-resume.js';
 import { CodexTransport } from '../src/persistent-codex.js';
 import type { TurnHandle, TurnOptions } from '../src/turn.js';
@@ -1284,6 +1285,8 @@ export class SessionManager {
   /** What each process's idle stream showed since its conversation's last
    *  turn (keyed by the process's conversation id: a delegate's own session). */
   private readonly limitWatches = new Map<string, LimitWatch>();
+  /** Live-reply coalescers by conversation (see src/stream-delta.ts). Transient: never journalled. */
+  private readonly deltaCoalescers = new Map<string, DeltaCoalescer>();
   /** Conversations whose settle is owed to an out-of-turn limit, not "finished". */
   private readonly limitSettles = new Set<string>();
   /** The origin of each conversation's latest turn (a continue's: the turn it
@@ -3899,6 +3902,12 @@ export class SessionManager {
   /** Publish an event from a service outside the manager (read_state). */
   broadcast(kind: string, data: Record<string, unknown>): void { this.emit(kind, data); }
 
+  /** Live-only event: reaches subscribers, but is never journalled, buffered for replay, or fed to read-state/notices. */
+  private emitTransient(kind: string, data: Record<string, unknown>): void {
+    const e: GatewayEvent = { seq: ++this.seq, ts: new Date().toISOString(), kind, data };
+    for (const fn of this.subscribers) { try { fn(e); } catch { /* subscriber errors must not affect the session */ } }
+  }
+
   private emit(kind: string, data: Record<string, unknown>): void {
     const sid = typeof data.sessionId === 'string' ? data.sessionId : '';
     if (sid) {
@@ -4910,6 +4919,8 @@ export class SessionManager {
     // conversations running at once, and each conversation's activity/messages
     // must land only in its own view, not whatever's currently on screen.
     const emit = (kind: string, data: Record<string, unknown>) => this.emit(kind, { sessionId, requestId: memoryRequestId, ...data, projectId: pid });
+    const deltas = new DeltaCoalescer((d) => this.emitTransient('assistant_delta', { sessionId, projectId: pid, ...d }));
+    if (adapter.id === 'claude') this.deltaCoalescers.set(sessionId, deltas);
     const turnMeta = () => ({ origin, ...(resumeOrigin ? { resumeOrigin } : {}), turnStartedAt: run.startedAt, durationMs: Date.now() - Date.parse(run.startedAt!) });
     try {
       const runFn = this.opts.runSessionFn ?? runSession;
@@ -5071,6 +5082,7 @@ export class SessionManager {
         startTurnFn: this.turnStarter(adapter, log, sessionId, (o) => (turnModel = o.model ?? turnModel, {
             ...o,
             onProviderActivity: () => emit('background_state', this.providerActivity(sessionId)),
+            onDelta: (e: RawEvent) => deltas.observe(e),
             // Work that happens AFTER a turn ends — a background task finishing
             // wakes the model — still belongs to this conversation and must
             // reach its view. Without this it was written only to the CLI's own
@@ -5132,6 +5144,7 @@ export class SessionManager {
       })
         .then((res) => {
           if (this.destroyed) return;
+          deltas.cancel();
           if (run.stopRequested) res = { ...res, status: 'stopped', reason: 'Stopped by user.', resultText: undefined };
           if (res.status !== 'completed' && this.projectSpacesEnabled()) this.files().fenceExecution(pid, sessionId);
           this.lastResults.set(pid, res);
@@ -5236,6 +5249,7 @@ export class SessionManager {
           if (!drained && goOn) void this.continueAutopilotAfter(pid, sessionId, run).catch(() => {});
         })
         .catch((err: unknown) => {
+          deltas.cancel();
           if (this.destroyed) return;
           if (run.stopRequested) {
             const stopped: SessionResult = { status: 'stopped', failovers: 0, reason: 'Stopped by user.' };
@@ -5294,7 +5308,11 @@ export class SessionManager {
       // Owner view: the marker (or an ASK block) may sit in any message of the turn, an ASK-only one included.
       if (run?.ownerAgent && !run.ownerReason) run.ownerReason = hasForOwner(raw) ? 'marker' : /<<<ASK[\s\S]*?>>>/.test(raw) ? 'ask' : undefined;
       const shown = stripAsk(raw); // hide the raw <<<ASK>>> marker from the chat
-      if (shown.length > 0) emit('assistant_text', { text: shown });
+      if (shown.length > 0) {
+        // The whole message replaces its live bubble: drop buffered partials first.
+        if (sessionId) this.deltaCoalescers.get(sessionId)?.cancel();
+        emit('assistant_text', { text: shown });
+      }
     }
   }
 
