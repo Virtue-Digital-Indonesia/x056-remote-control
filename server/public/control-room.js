@@ -422,6 +422,11 @@ window.createControlRoom = function (engine) {
     $('projTitle').textContent=conversation?.title||'New conversation';$('projTitle').disabled=!conversation;
     $('projTitle').title=conversation?'Rename conversation: '+conversation.title:'New conversation';
     main.setAttribute('aria-label',conversationLabelText(project,conversation));
+    let chip=$('wtChip');
+    if(!chip){chip=document.createElement('span');chip.id='wtChip';chip.className='wt-chip';chip.hidden=true;}
+    label.append(chip); // on the project line, so a worktree never makes the heading taller
+    const wt=conversation?.worktree;chip.hidden=!wt;
+    if(wt){chip.textContent=wt.branch;chip.title='Isolated git worktree · branch '+wt.branch+' · '+wt.path;}
   }
   new MutationObserver(() => {
     const state=engine.state(),project=state.projects.find(p=>p.id===state.projectId),conversation=project?.conversations?.find(c=>c.sessionId===state.sessionId);
@@ -1266,6 +1271,7 @@ window.createControlRoom = function (engine) {
       {label:recentDismissed.includes(stageKey(pid,sid))?'Restore to recents':'Dismiss from recents',icon:'history',run:()=>recentDismissed.includes(stageKey(pid,sid))?restoreRecent(pid,sid):dismissRecent(pid,sid)},
       {label:'Conversation results',icon:'results',run:()=>showResults({projectId:pid,sessionId:sid})},{label:'Routing & accounts',icon:'route',disabled:!sid,run:()=>showRouting({projectId:pid,sessionId:sid})},{label:'Continue with another provider',icon:'switch',disabled:!sid||engine.state().projects.find(p=>p.id===pid)?.kind==='chat',run:()=>showHandoff({projectId:pid,sessionId:sid})},{label:'Conversation memory',icon:'snippet',run:()=>showMemoryContext({projectId:pid,sessionId:sid})},{label:'Message delivery',icon:'send',run:engine.showDelivery},{label:'Copy conversation ID',icon:'copy',run:()=>navigator.clipboard.writeText(sid).then(()=>toast('Conversation ID copied.')).catch(()=>toast('Could not copy the conversation ID.'))},
       ...(running?[{label:'Stop turn',icon:'stop',run:async()=>{try{await json('/api/sessions/current/stop',{projectId:pid,sessionId:sid});toast('Stopping turn.');}catch(e){toast(e.message);}}}]:[]),
+      ...(c.worktree&&engine.removeWorktree?[{label:'Remove worktree…',icon:'trash',disabled:running,run:()=>engine.removeWorktree(pid,sid)}]:[]),
       {label:'Remove from panel',icon:'trash',disabled:running,run:()=>engine.removeConversation(pid,sid)},
     ],point);
   }

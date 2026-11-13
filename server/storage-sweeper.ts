@@ -267,6 +267,9 @@ export interface StorageSweeperOptions {
   activity?: (projectId: string) => { busy: boolean; reason?: string };
   /** Workspace projects and their cwd, to map a path to its owner. */
   projects?: () => { id: string; cwd: string }[];
+  /** Per-conversation git worktrees (server/worktree.ts): a worktree is live
+   *  while its conversation runs and for the M3 idle window after it last did. */
+  conversationWorktrees?: () => ConversationWorktree[];
   remove?: (path: string) => Promise<void>;
   emit?: (kind: string, data: Record<string, unknown>) => void;
   /** Where storage_sweep / storage_manifest are appended. Default `<stateDir>/events.jsonl`. */
@@ -479,7 +482,10 @@ class LiveIndex {
 interface Root { path: string; kind: 'chat' | 'workspace' | 'cache' | 'tmp'; projectId?: string }
 interface Guarded { path: string; category: string; reason: string }
 
+export interface ConversationWorktree { projectId: string; sessionId: string; path: string; running: boolean; lastActiveAt?: number | null }
+
 interface Ctx {
+  worktrees: ConversationWorktree[];
   now: number;
   deadline: number;
   /** Planning stops here; the rest of the budget sizes the protected list. */
@@ -851,7 +857,9 @@ export class StorageSweeper {
     const procs = attempt('cannot list processes', () => (this.opts.processes ?? listProcesses)(), [] as LiveProcess[]);
     const mounts = attempt('cannot read the mount table', () => (this.opts.mounts ?? listMounts)(), [] as string[]);
     const projects = attempt('cannot list the workspace projects for the busy check', () => (this.opts.projects?.() ?? []).map((p) => ({ id: p.id, cwd: real(p.cwd) ?? p.cwd })), [] as { id: string; cwd: string }[]);
+    const worktrees = attempt('cannot list the conversation worktrees', () => (this.opts.conversationWorktrees?.() ?? []).map((w) => ({ ...w, path: real(w.path) ?? w.path })), [] as ConversationWorktree[]);
     const ctx: Ctx = {
+      worktrees,
       now: this.now, deadline: this.now + budgetMs, planDeadline: this.now + budgetMs - Math.min(budgetMs * 0.2, 180_000), ancestors: new Map(), dry,
       roots: this.roots(), stateReal: real(this.opts.stateDir), protect: this.protectedPaths(),
       procs, live: new LiveIndex(procs), liveAt: Date.now(), mounts, projects,
@@ -943,6 +951,13 @@ export class StorageSweeper {
     return [...new Set(ids)];
   }
   private busy(ctx: Ctx, path: string): string | null {
+    // A conversation's own worktree: never while it runs, nor within the M3
+    // idle window of its last activity (its branch may hold the only copy of the work).
+    for (const w of ctx.worktrees) {
+      if (!inside(path, w.path) && !inside(w.path, path)) continue;
+      if (w.running) return `conversation ${w.sessionId} is running in this worktree`;
+      if (w.lastActiveAt && ctx.now - w.lastActiveAt < SWEEP_IDLE.worktree * DAY) return `conversation ${w.sessionId} was active in this worktree within ${SWEEP_IDLE.worktree} days`;
+    }
     for (const id of this.ownerOf(ctx, path)) {
       if (!ctx.busyMemo.has(id)) {
         let reason: string | null = null;

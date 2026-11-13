@@ -367,3 +367,5 @@ dialog.modern-prompt:has(.action-detail){width:min(840px,calc(100vw - 32px))}
 
 /* A long-press opens the conversation menu on touch; without this iOS shows its own link preview instead. */
 [data-conv-project],.cr-task,.stage-conversation,.running-conversation{-webkit-touch-callout:none}
+
+.project-heading .wt-chip{display:inline-block;vertical-align:middle;max-width:70%;margin-left:8px;padding:0 8px;border:1px solid var(--border);border-radius:999px;font:400 11px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}.project-heading .wt-chip[hidden]{display:none}

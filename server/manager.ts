@@ -3,6 +3,7 @@ import { currentClaudeModel } from '../src/claude-model-policy.js';
 import { checkFork, JEV_POLICY, JevService, type DecisionContext, type ForkDecision, type ForkInput, type JevDecision } from './jev.js';
 import { OpenAIDecisionsService } from './openai-decisions.js';
 import { advisorTurnLine, claudeTeamAgents, codexTeamConfig, teamInstructions, teamTurnLine, TEAM_EFFORT } from './team.js';
+import { type ConversationWorktree, type WorktreeState, WorktreeError, createWorktree, gitRootProblem, inspectWorktree, planWorktree, removeWorktree, worktreeInside } from './worktree.js';
 import { ClaudeAdvisorLog, buildTurns, forkSummary, mainRun, tailJsonl, teamRun } from './agent-tree.js';
 import { autoDismissible, checkBrief, checkRole, decideGate, isActive, delegateInstructions, DelegateStore, digest, GATE_OPTIONS, GATE_QUESTION, gateState, MAX_DELEGATES, reportKey, ROUND_LIMIT, shouldWake, type Delegate, type DelegateReport } from './delegates.js';
 import { findTranscript as findClaudeTranscript } from '../src/adapters/claude.js';
@@ -174,6 +175,8 @@ export interface TurnRunOptions {
    *  manual title so automatic titling never replaces it. Ignored for an
    *  existing conversation and for a Chat (which continues its one conversation). */
   title?: string;
+  /** A NEW conversation asks for its own git worktree (opt-in; see server/worktree.ts). Ignored for an existing one. */
+  worktree?: boolean;
   account?: string;
   useReserve?: boolean;
   /** Internal: sent by the usage-limit scheduler (a resend of a parked
@@ -240,6 +243,8 @@ export interface McpApproval {
   /** Title chosen for a NEW conversation (absent for an existing target, and
    *  on approvals from before 2026-11-04, which keep a prompt-derived title). */
   title?: string;
+  /** A new conversation that asked for its own git worktree. */
+  worktree?: boolean;
   /** Helper changes the sender asked for, applied only if this is approved. */
   helpers?: HelperPatch;
   /** Whether the ASK-protocol convention should be appended at dispatch time
@@ -2327,7 +2332,7 @@ export class SessionManager {
         const background = backgroundByProject.get(p.id) ?? [];
         const runningAccounts = Object.fromEntries([...this.runs.values()].filter(r => r.projectId === p.id && r.account).map(r => [r.sessionId, r.account!]));
         const conversations = (p.conversations || []).map(c => ({ ...c, provider: reg.conversationProvider(p.id, c.sessionId), effectiveRouter: effectiveRouter(helpersOf(c), jev) ?? null, ...(spaceView ? spaceView.resolve(p.id, c.sessionId) : {}) }));
-        return { ...p, conversations, spaceId: p.kind === 'chat' ? conversations[0]?.spaceId : undefined, workSpaceId: p.kind !== 'chat' ? spaceView?.defaultForWork(p.id) : undefined,
+        return { ...p, conversations, ...(p.kind !== 'chat' && p.cwd ? { isGit: this.isGitProject(p.cwd) } : {}), spaceId: p.kind === 'chat' ? conversations[0]?.spaceId : undefined, workSpaceId: p.kind !== 'chat' ? spaceView?.defaultForWork(p.id) : undefined,
           running: running.length > 0, runningSessionIds: running, runningAccounts, backgroundSessionIds: background,
           ...(p.kind === 'chat' && this.bot().isBotProject(p.id) ? { bot: true as const, botName: this.bot().displayName(), botAttention: this.botAttention() } : {}) };
       }),
@@ -2548,7 +2553,7 @@ export class SessionManager {
     const eff = this.routerFor(helpers);
     if (eff) shown.router = eff; else delete shown.router;
     return {
-      provider, helpers: shown, turnStartedAt: turnStartedAt ?? null,
+      provider, helpers: shown, turnStartedAt: turnStartedAt ?? null, ...(conv.worktree ? { worktree: { branch: conv.worktree.branch, path: conv.worktree.path, baseRef: conv.worktree.baseRef } } : {}),
       main: { ...main, running, background, lastTurn: last ? { at: last.at, durationMs: last.durationMs, steps: last.numTurns, costUsd: last.totalCostUsd } : null },
       advisor,
       team: helpers.team ? teamRun(provider, picks, turnStartedAt) : null,
@@ -2890,7 +2895,9 @@ export class SessionManager {
     if (provider !== 'claude' && provider !== 'codex') throw new Error('provider must be claude or codex');
     const target = this.projects().get(input.projectId || parentPid);
     if (!target) throw new Error('unknown project ' + input.projectId);
-    const cwd = target.cwd;
+    // A delegate of a conversation that has its own worktree works in it (same project only).
+    const ownTree = target.id === parentPid ? this.conversationWorktree(parentPid, parentSid) : undefined;
+    const cwd = ownTree && existsSync(ownTree.path) ? ownTree.path : target.cwd;
     if (!cwd || !existsSync(cwd)) throw new Error('That project has no working directory to run in');
     let model = input.model || undefined, effort = input.effort || undefined;
     if (model && (provider === 'codex') !== /^(gpt-|codex-)/i.test(model)) throw new Error(`model ${model} does not run on ${provider}`);
@@ -3963,6 +3970,8 @@ export class SessionManager {
     // not passed on into the turn.
     const title = opts?.title?.trim() || undefined;
     if (opts && 'title' in opts) { const { title: _title, ...rest } = opts; opts = rest; }
+    const wantWorktree = !!opts?.worktree;
+    if (opts && 'worktree' in opts) { const { worktree: _worktree, ...rest } = opts; opts = rest; }
     const pid = projectId ?? this.projects().currentId();
     if (!pid) throw new Error('no project selected');
     // A brand-new conversation always gets a fresh sessionId, so it can start
@@ -3977,17 +3986,82 @@ export class SessionManager {
       if (dir !== proj.cwd) throw new Error('Work uses its configured Project workspace');
       const input = Object.fromEntries(Object.entries({ requestId: randomUUID(), name: title ?? titleFromPrompt(prompt), provider: opts?.provider, model: opts?.model, effort: opts?.effort, account: opts?.account }).filter(([, value]) => value !== undefined)) as Parameters<SessionManager['prepareProjectWork']>[1];
       const target = this.prepareProjectWork(pid, input);
+      if (wantWorktree) this.projects().setWorktree(pid, target.sessionId, this.planConversationWorktree(dir, target.sessionId, title ?? titleFromPrompt(prompt)));
       return this.continueSession(pid, target.sessionId, prompt, opts);
     }
     const sessionId = randomUUID();
+    // Opt-in own worktree: only the plan is made here (and a non-git folder
+    // refused before anything exists); git runs, off the event loop, in the
+    // turn's async part (launch -> ensureConversationWorktree).
+    const worktree = wantWorktree ? this.planConversationWorktree(dir, sessionId, title ?? titleFromPrompt(prompt)) : undefined;
     // Register the new session as its own conversation (prompt-derived title),
     // grouped under the project, and make it current.
     // An explicit title (MCP, 2026-11-04) is manual: automatic titling only
     // ever replaces a 'temporary' one.
-    this.projects().addConversation(pid, sessionId, title ?? titleFromPrompt(prompt), opts?.provider, title ? 'manual' : 'temporary');
+    this.projects().addConversation(pid, sessionId, title ?? titleFromPrompt(prompt), opts?.provider, title ? 'manual' : 'temporary', worktree);
     this.emitConversations(pid);
     this.launch(pid, sessionId, prompt, dir, false, opts);
     return sessionId;
+  }
+
+  // ---- per-conversation worktrees (server/worktree.ts) ----
+  private gitProbe = new Map<string, { at: number; git: boolean }>();
+  /** A main checkout (`.git` is a directory); cached 30 s, so listing projects stays cheap. */
+  isGitProject(cwd: string): boolean {
+    const hit = this.gitProbe.get(cwd);
+    if (hit && Date.now() - hit.at < 30_000) return hit.git;
+    const git = gitRootProblem(cwd) === null;
+    this.gitProbe.set(cwd, { at: Date.now(), git });
+    return git;
+  }
+  private planConversationWorktree(projectCwd: string, sessionId: string, title: string): ConversationWorktree {
+    const problem = gitRootProblem(projectCwd);
+    if (problem) throw new Error(problem);
+    return planWorktree(projectCwd, sessionId, title);
+  }
+  /** The conversation's own worktree, only when its stored path stays under its project. */
+  conversationWorktree(pid: string, sessionId: string): ConversationWorktree | undefined {
+    const proj = this.projects().get(pid);
+    const wt = proj?.conversations?.find((c) => c.sessionId === sessionId)?.worktree;
+    return proj?.cwd && worktreeInside(proj.cwd, wt) ? wt : undefined;
+  }
+  /** Runs git off the event loop; throws git's own error text, so the turn fails with it. */
+  private async ensureConversationWorktree(pid: string, sessionId: string): Promise<void> {
+    const wt = this.conversationWorktree(pid, sessionId);
+    const repo = this.projects().get(pid)?.cwd;
+    if (!wt || !repo) return;
+    const made = await createWorktree(repo, wt);
+    if (made.baseRef !== wt.baseRef) this.projects().setWorktree(pid, sessionId, made);
+    this.emitConversations(pid);
+  }
+  /** Clean/unmerged state of a conversation's worktree, for the Remove dialog. */
+  async worktreeStatus(pid: string, sessionId: string): Promise<{ worktree: ConversationWorktree } & WorktreeState> {
+    const wt = this.conversationWorktree(pid, sessionId);
+    if (!wt) throw new Error('This conversation has no worktree');
+    return { worktree: wt, ...(await inspectWorktree((this.projects().get(pid)?.cwd ?? ''), wt)) };
+  }
+  /** Removes the checkout, keeps the branch. Refuses while the conversation runs, when dirty without `discard`, and when commits are unmerged without `confirmUnmerged`. */
+  async removeConversationWorktree(pid: string, sessionId: string, opts: { discard?: boolean; confirmUnmerged?: boolean } = {}): Promise<{ removed: true; branch: string }> {
+    if (this.sessionBusy(sessionId) || this.backgroundSessions(false).some((b) => b.sessionId === sessionId)) throw new BusyError();
+    const st = await this.worktreeStatus(pid, sessionId);
+    if (!st.clean && !opts.discard) throw new WorktreeError('The worktree has uncommitted changes; commit them, or tick "discard changes"');
+    if (st.unmerged.length && !opts.confirmUnmerged) throw new WorktreeError('The branch has commits that no other branch holds; confirm to remove the worktree and keep the branch');
+    await removeWorktree((this.projects().get(pid)?.cwd ?? ''), st.worktree, { force: !st.clean && !!opts.discard });
+    this.projects().setWorktree(pid, sessionId, null);
+    this.emitConversations(pid);
+    return { removed: true, branch: st.worktree.branch };
+  }
+  /** Every conversation's worktree with whether it runs: the storage sweeper's live-use list. */
+  conversationWorktrees(): { projectId: string; sessionId: string; path: string; running: boolean; lastActiveAt: number | null }[] {
+    const out: { projectId: string; sessionId: string; path: string; running: boolean; lastActiveAt: number | null }[] = [];
+    const background = new Set(this.backgroundSessions(false).map((b) => b.sessionId));
+    for (const p of this.projects().list()) for (const c of p.conversations ?? []) {
+      const wt = this.conversationWorktree(p.id, c.sessionId);
+      if (!wt) continue;
+      const last = c.lastOutcome?.at ? Date.parse(c.lastOutcome.at) : NaN;
+      out.push({ projectId: p.id, sessionId: c.sessionId, path: wt.path, running: this.sessionBusy(c.sessionId) || background.has(c.sessionId), lastActiveAt: Math.max(Number.isFinite(last) ? last : 0, c.lastMessageAt ?? 0, c.createdAt ?? 0) || null });
+    }
+    return out;
   }
 
   continueLast(prompt: string, opts?: TurnRunOptions, projectId?: string): string {
@@ -4066,6 +4140,7 @@ export class SessionManager {
       ...(prefs.speed ? { speed: prefs.speed } : {}),
       ...(!sessionId && opts?.provider ? { provider: opts.provider } : {}),
       ...(!sessionId && opts?.title ? { title: opts.title } : {}),
+      ...(!sessionId && opts?.worktree ? { worktree: true } : {}),
       ...(opts?.helpers ? { helpers: opts.helpers } : {}),
       interactive: opts?.interactive !== false,
       ...(opts?.steer && sessionId ? { steer: true } : {}),
@@ -4142,6 +4217,7 @@ export class SessionManager {
         model: a.model, effort: a.effort, speed: a.speed, interactive: a.interactive, sender: a.sender, helpers: a.helpers,
         ...(!a.sessionId && a.provider ? { provider: a.provider } : {}),
         ...(!a.sessionId && a.title ? { title: a.title } : {}),
+        ...(!a.sessionId && a.worktree ? { worktree: true } : {}),
         ...(a.closeQuestion ? { closeQuestion: a.closeQuestion } : {}),
       });
       a.resultSessionId = out.sessionId;
@@ -4228,7 +4304,7 @@ export class SessionManager {
       return { sessionId: sid, queued, ...this.relayReceipt(hop), messageId: run.sender.messageId, ...(card ?? {}) };
     };
     if (opts.helpers) this.checkHelperPatch(opts.helpers);
-    if (!sessionId) return land(this.start(prompt, undefined, { ...run, helpers: opts.helpers, ...(opts.provider ? { provider: opts.provider } : {}), ...(opts.title ? { title: opts.title } : {}) }, projectId), false);
+    if (!sessionId) return land(this.start(prompt, undefined, { ...run, helpers: opts.helpers, ...(opts.provider ? { provider: opts.provider } : {}), ...(opts.title ? { title: opts.title } : {}), ...(opts.worktree ? { worktree: true } : {}) }, projectId), false);
     // An existing conversation takes the change now: its next turn -- this
     // message, queued or not -- is the first to run with it.
     if (opts.helpers) this.patchHelpers(projectId, sessionId, opts.helpers);
@@ -4706,6 +4782,10 @@ export class SessionManager {
 
   private launch(pid: string, sessionId: string, prompt: string, cwd: string, resume: boolean, runOpts?: TurnRunOptions): void {
     this.assertExecutionAllowed(pid, sessionId);
+    // A conversation with its own worktree runs, resumes and finds its
+    // transcript there, whatever cwd the caller computed from the project.
+    const ownTree = this.conversationWorktree(pid, sessionId);
+    if (ownTree) cwd = ownTree.path;
     // As the caller sent it, before references, files and memory are added: a park resends this.
     const resendPrompt = prompt;
     if (runOpts?.helpers) this.patchHelpers(pid, sessionId, runOpts.helpers);
@@ -4934,6 +5014,14 @@ export class SessionManager {
           }) as typeof runFn
         // No picker: Codex still needs the explicit ask (see teamTurnLine).
         : ((o: Parameters<typeof runFn>[0]) => runFn({ ...o, prompt: withLines(o.prompt, team ? teamTurnLine(adapter.id, undefined, 'jev', { forks }) : undefined) })) as typeof runFn;
+      // The worktree is made (git, async) before the CLI spawns; a failure
+      // fails this turn with git's own text, and a retry finds it half-made.
+      const needsTree = !!ownTree && !existsSync(join(ownTree.path, '.git'));
+      const runWithInner = runWith;
+      const runWithTree: typeof runFn = (async (o: Parameters<typeof runFn>[0]) => {
+        if (needsTree) await this.ensureConversationWorktree(pid, sessionId);
+        return runWithInner(o);
+      }) as typeof runFn;
       if (runAdvisor) emit('advisor_state', { advisor: runAdvisor, model: runModel ?? null });
       // ChatGPT has no advisor of its own; the gateway watches the turn.
       const watcher = helpers.advisor && adapter.id === 'codex'
@@ -4944,7 +5032,7 @@ export class SessionManager {
             if (trigger === 'done') run.pendingAdvice = consult;
           }, { reviewDone: sender?.kind !== 'advisor' })
         : undefined;
-      void runWith({
+      void runWithTree({
         accountEligibility: async () => {
           this.assertExecutionAllowed(pid,sessionId);
           this.projectHandoffs().validateMemory(memoryRequestId,pid,sessionId);

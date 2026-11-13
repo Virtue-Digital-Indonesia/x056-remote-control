@@ -289,6 +289,29 @@ describe('PROTECTED', () => {
     expect(manifestOf(s).notes.some((n) => n.target === old && /main repository/.test(n.reason))).toBe(true);
   });
 
+  it('M3: a conversation\'s own worktree is never offered while it runs or within the idle window of its last activity', async () => {
+    const w = world();
+    const wt = worktree(w, 'chat-tree');
+    age(w.ws, 40); // old on disk: only the conversation's own record can protect it
+    const wts = (o: { running: boolean; lastActiveAt: number | null }) => () => [{ projectId: 'p', sessionId: 's', path: wt, ...o }];
+    let s = sweeper(w, { conversationWorktrees: wts({ running: true, lastActiveAt: null }) });
+    await sweep(s, true);
+    expect(manifestOf(s).items.some((i) => i.target === wt || i.target.startsWith(wt + '/'))).toBe(false);
+    expect(JSON.stringify(manifestOf(s).protected)).toMatch(/conversation s is running in this worktree/);
+    s = sweeper(w, { conversationWorktrees: wts({ running: false, lastActiveAt: Date.now() - 2 * DAY }) });
+    await sweep(s, true);
+    expect(manifestOf(s).items.some((i) => i.target === wt)).toBe(false);
+    expect(JSON.stringify(manifestOf(s).protected)).toMatch(/active in this worktree within 30 days/);
+    // Idle for longer than the window and not running: offered like any finished worktree.
+    s = sweeper(w, { conversationWorktrees: wts({ running: false, lastActiveAt: Date.now() - 40 * DAY }) });
+    await sweep(s, true);
+    expect(manifestOf(s).items.find((i) => i.target === wt)).toMatchObject({ rule: 'M3' });
+    // A source that cannot be read fails closed: nothing runs.
+    s = sweeper(w, { conversationWorktrees: () => { throw new Error('boom'); } });
+    const rec = await sweep(s, true);
+    expect(JSON.stringify(rec)).toMatch(/cannot list the conversation worktrees/);
+  });
+
   it('M3: a submodule (.git file into .git/modules, no commondir) is never a linked worktree; a real worktree still is', async () => {
     const w = world();
     const src = join(w.base, 'subsrc');

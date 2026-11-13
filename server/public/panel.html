@@ -276,6 +276,14 @@
   .delegate-digest summary { cursor: pointer; font-weight: 500; }
   .delegate-digest-body { margin-top: 8px; font-size: 13.5px; }
   #queueBar { max-width: 780px; margin: 0 auto 8px; display: flex; flex-direction: column; gap: 6px; }
+  .wt-opt-row { max-width: 780px; margin: 0 auto 8px; padding: 0 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12.5px; color: var(--muted); }
+  .wt-opt-row[hidden] { display: none; }
+  .wt-opt-row label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; color: var(--text); }
+  .wt-opt-row input { margin: 0; accent-color: var(--accent); }
+  .wt-opt-row small { font-size: 12px; }
+  @media (max-width: 650px) { .wt-opt-row small { display: none; } }
+  .wt-rm-list { margin: 8px 0 0; padding: 8px 10px; max-height: 140px; overflow: auto; background: var(--panel, var(--bg)); border: 1px solid var(--border); border-radius: 8px; font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; word-break: break-word; }
+  .wt-rm-check { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; font-size: 13px; }
   #queueBar:empty { display: none; }
   .qhdr { font-size: 11px; font-weight: 600; letter-spacing: .3px; text-transform: uppercase; color: var(--faint); padding: 0 2px; }
   .qitem { display: flex; align-items: center; gap: 8px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 7px 10px; }
@@ -2062,6 +2070,8 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     <div id="otherRuns"></div>
     <div id="delegatesBar" hidden></div>
     <div id="queueBar"></div>
+    <!-- New conversation in a git project: opt in to its own worktree. -->
+    <div id="wtOptRow" class="wt-opt-row" hidden><label for="wtCheck"><input type="checkbox" id="wtCheck" /> <span>Isolated git worktree</span></label><small>Own branch, so parallel chats on this repo cannot collide</small></div>
     <!-- One pill: quiet (one line, focused or not) until it holds text or files
          or has a menu open; then it opens into + / helpers / model·effort / send. -->
     <div class="composer" id="composerBox">
@@ -3145,7 +3155,16 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
   });
   // Reflect this conversation's saved selection, including an explicit Auto.
   // Unsaved/new drafts retain their local choice until the gateway records it.
+  /** "Isolated git worktree": only for a NEW conversation in a git project, unchecked unless asked. */
+  function wtOptRefresh() {
+    var row = $('wtOptRow'); if (!row) return;
+    var p = currentProjectId && projCache[currentProjectId];
+    var show = !!p && p.kind !== 'chat' && !!p.isGit && (pendingNew || !lastSessionId);
+    if (row.hidden === show) row.hidden = !show;
+    if (!show) $('wtCheck').checked = false;
+  }
   function syncPicker(pid) {
+    wtOptRefresh();
     syncPickerBase(pid);
     var key = viewKey(pid, lastSessionId), c = ((projCache[pid] || {}).conversations || []).find(function (row) { return row.sessionId === lastSessionId; });
     var pick = conversationPickPending[key] || !c || c.model === undefined ? conversationPicks[key] : null;
@@ -5348,7 +5367,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     // via the 'conversation' broadcast without changing what's on OUR screen,
     // which used to make this click silently no-op.
     if (sessionId === lastSessionId && !pendingNew) { clearConvNotif(projectId,sessionId); if (controlRoom) controlRoom.open(); return; }
-    pendingNew = false; blankSeq++; // moving to an existing conversation supersedes any in-flight new-conversation adopt
+    pendingNew = false; blankSeq++; wtOptRefresh(); // moving to an existing conversation supersedes any in-flight new-conversation adopt
     return api('/api/conversations/select', { method: 'POST', body: JSON.stringify({ projectId: projectId, sessionId: sessionId }) }).then(function (r) {
       if (!r.ok) { addSys('could not switch conversation', 'banner'); return; }
       var oldView = viewOf(projectId, lastSessionId);
@@ -5415,6 +5434,47 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
       }).catch(function () {});
     });
   }
+  /** Remove a conversation's own worktree (the branch stays): clean = a plain confirm; unmerged commits are listed; dirty needs the labelled discard box. */
+  function removeWorktreeFlow(p, c) {
+    var q = '?projectId=' + encodeURIComponent(p.id) + '&sessionId=' + encodeURIComponent(c.sessionId);
+    api('/api/conversations/worktree' + q).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
+      if (!res.ok) { addSys('worktree: ' + (res.j && res.j.message || 'could not read it'), 'banner'); return; }
+      var st = res.j;
+      if (!st.exists) { api('/api/conversations/worktree/remove', { method: 'POST', body: JSON.stringify({ projectId: p.id, sessionId: c.sessionId }) }).then(function () { loadProjects(); }); return; }
+      showModal('', null, function (card, done) {
+        var h = document.createElement('h3'); h.textContent = 'Remove worktree?'; card.appendChild(h);
+        var m = document.createElement('p');
+        m.textContent = 'The checkout ' + st.worktree.path + ' is removed. The branch ' + st.worktree.branch + ' is kept.';
+        card.appendChild(m);
+        if (st.unmerged.length) {
+          var u = document.createElement('p'); u.textContent = st.unmerged.length + ' commit' + (st.unmerged.length === 1 ? '' : 's') + ' on this branch exist on no other branch (they stay on ' + st.worktree.branch + '):'; card.appendChild(u);
+          var ul = document.createElement('div'); ul.className = 'wt-rm-list'; ul.textContent = st.unmerged.join('\n'); card.appendChild(ul);
+        }
+        var box = null;
+        if (!st.clean) {
+          var d = document.createElement('p'); d.textContent = st.changes.length + ' uncommitted change' + (st.changes.length === 1 ? '' : 's') + ' would be lost:'; card.appendChild(d);
+          var dl = document.createElement('div'); dl.className = 'wt-rm-list'; dl.textContent = st.changes.join('\n'); card.appendChild(dl);
+          var lab = document.createElement('label'); lab.className = 'wt-rm-check';
+          box = document.createElement('input'); box.type = 'checkbox'; box.id = 'wtDiscard';
+          var span = document.createElement('span'); span.textContent = 'Discard these uncommitted changes (cannot be undone)';
+          lab.appendChild(box); lab.appendChild(span); card.appendChild(lab);
+        }
+        var acts = document.createElement('div'); acts.className = 'modal-actions';
+        var cancel = document.createElement('button'); cancel.className = 'send ghost'; cancel.textContent = 'Cancel'; cancel.addEventListener('click', function () { done(false); });
+        var ok = document.createElement('button'); ok.className = 'send danger'; ok.id = 'wtRemoveOk'; ok.textContent = 'Remove worktree'; ok.disabled = !st.clean;
+        if (box) box.addEventListener('change', function () { ok.disabled = !box.checked; });
+        ok.addEventListener('click', function () { done({ discard: !!(box && box.checked), confirmUnmerged: st.unmerged.length > 0 }); });
+        acts.appendChild(cancel); acts.appendChild(ok); card.appendChild(acts);
+        setTimeout(function () { (box || ok).focus(); }, 20);
+      }).then(function (choice) {
+        if (!choice) return;
+        api('/api/conversations/worktree/remove', { method: 'POST', body: JSON.stringify({ projectId: p.id, sessionId: c.sessionId, discard: choice.discard, confirmUnmerged: choice.confirmUnmerged }) }).then(function (r) {
+          if (r.ok) { addSys('worktree removed; branch ' + st.worktree.branch + ' kept', 'banner'); loadProjects(); return; }
+          return r.json().then(function (j) { addSys('could not remove the worktree: ' + (j && j.message || r.status), 'banner'); }, function () { addSys('could not remove the worktree', 'banner'); });
+        }).catch(function () {});
+      });
+    }).catch(function () { addSys('could not read the worktree', 'banner'); });
+  }
   function removeProject(p) {
     if (runningProjects[p.id]) { addSys('stop the running turn in “' + p.name + '” before removing it', 'banner'); return; }
     uiConfirm({ title: 'Remove project?', message: '“' + p.name + '” — only removes it from the projects list; your files and git history are untouched.', confirmText: 'Remove', danger: true }).then(function (ok) {
@@ -5455,6 +5515,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
       { sep: true },
       { label: 'New conversation', icon: 'plus', onClick: function () { newConversation(p.id); } },
       { label: 'Copy conversation id', icon: 'copy', onClick: function () { copyText(c.sessionId, 'Conversation id'); } },
+      ...(c.worktree ? [{ label: 'Remove worktree…', icon: 'x', disabled: running, onClick: function () { removeWorktreeFlow(p, c); } }] : []),
       { sep: true },
       { label: 'Remove', icon: 'x', danger: true, onClick: function () { removeConv(p.id, c); } },
     ];
@@ -7908,6 +7969,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     if (currentProjectId) body.projectId = currentProjectId; // target the viewed project explicitly
     var useNew = pendingNew || !lastSessionId; var path = useNew ? '/api/sessions' : '/api/sessions/current/messages';
     if (!useNew) body.sessionId=lastSessionId;
+    if (useNew && $('wtOptRow') && !$('wtOptRow').hidden && $('wtCheck').checked) body.worktree = true;
     var myProject=currentProjectId,myBlank=blankSeq,myConvoSession=useNew?null:lastSessionId,draftSnapshot=promptEl.value,ticket;
     deliveryPreparing=true;
     try {ticket=await prepareDelivery(path,body);if(body.account&&composerAccounts[myProject+"::"+myBlank]===body.account)delete composerAccounts[myProject+"::"+myBlank];}catch(e){addSys(e.message,'banner');return;}finally{deliveryPreparing=false;}
@@ -7944,7 +8006,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
         // simply joins the sidebar (via the 'conversation' broadcast) and the user
         // can open it — we must NOT clobber whatever they're now looking at.
         if (!stillSameComposer()) return;
-        pendingNew = false; lastSessionId = j.sessionId;
+        pendingNew = false; lastSessionId = j.sessionId; wtOptRefresh();
         // SSE events for this conversation may have raced ahead of this response
         // (the already-open stream is faster than the POST round-trip) and
         // rendered into the conversation's own cached fragment while lastSessionId
@@ -8194,6 +8256,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     },
     renameProject: function(pid) {if(projCache[pid])renameProject(projCache[pid]);},
     setConversationUnread: function(pid,sid,unread) {if(unread)markConvUnread(pid,sid);else clearConvNotif(pid,sid);},
+    removeWorktree: function (pid,sid) { var p = projCache[pid], c = p && (p.conversations || []).find(function(c) { return c.sessionId === sid; }); if (c && c.worktree) removeWorktreeFlow(p, c); },
     renameConversation: function (pid,sid) { var p = projCache[pid||currentProjectId], c = p && (p.conversations || []).find(function(c) { return c.sessionId === (sid||lastSessionId); }); if (c) renameConv(p.id, c); },
     removeConversation: function (pid,sid) { var p = projCache[pid||currentProjectId], c = p && (p.conversations || []).find(function(c) { return c.sessionId === (sid||lastSessionId); }); if (c) removeConv(p.id, c); },
     accountAction: function (action, a, button) {

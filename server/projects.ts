@@ -112,6 +112,8 @@ export interface Conversation {
    *  (we dictate it); for Codex it's the thread id the CLI assigned and we
    *  captured off the stream. Absent until the first turn has run. */
   providerSessionId?: string;
+  /** Own git worktree (server/worktree.ts): when set it is this conversation's cwd. */
+  worktree?: { path: string; branch: string; baseRef: string; createdAt: number };
 }
 
 /** A workspace the panel can switch between. Holds N conversations grouped under
@@ -335,16 +337,24 @@ export class ProjectRegistry {
 
   /** Add a brand-new conversation and make it current (used when starting a fresh
    *  session so it can carry a prompt-derived title). */
-  addConversation(id: string, sessionId: string, title: string, provider?: ProviderId, titleOrigin?: Conversation['titleOrigin']): void {
+  addConversation(id: string, sessionId: string, title: string, provider?: ProviderId, titleOrigin?: Conversation['titleOrigin'], worktree?: Conversation['worktree']): void {
     const p = this.data.projects.find((x) => x.id === id);
     if (!p) return;
     if (p.kind === 'chat' && p.lastSessionId !== sessionId) throw new Error('A Chat has one conversation');
     p.conversations = p.conversations ?? [];
     if (!p.conversations.some((c) => c.sessionId === sessionId)) {
       // Stamp the provider now — this conversation is bound to it for life.
-      p.conversations.push({ sessionId, title: title.trim() || 'New conversation', createdAt: Date.now(), provider: provider ?? p.provider ?? 'claude', ...(titleOrigin ? { titleOrigin, titleRevision: 1, titleUpdatedAt: Date.now() } : {}) });
+      p.conversations.push({ sessionId, title: title.trim() || 'New conversation', createdAt: Date.now(), provider: provider ?? p.provider ?? 'claude', ...(titleOrigin ? { titleOrigin, titleRevision: 1, titleUpdatedAt: Date.now() } : {}), ...(worktree ? { worktree } : {}) });
     }
     p.lastSessionId = sessionId;
+    this.save();
+  }
+
+  /** Set (or with null, clear) a conversation's own worktree. */
+  setWorktree(projectId: string, sessionId: string, worktree: Conversation['worktree'] | null): void {
+    const c = this.data.projects.find(p => p.id === projectId)?.conversations?.find(c => c.sessionId === sessionId);
+    if (!c) throw new Error('Conversation not found');
+    if (worktree) c.worktree = worktree; else delete c.worktree;
     this.save();
   }
 
