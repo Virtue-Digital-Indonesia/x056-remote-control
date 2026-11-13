@@ -552,10 +552,17 @@ function readAccountIdentity(configDir: string): { displayName?: string; email?:
   }
 }
 
-/** Pull the first OAuth URL out of the login CLI's (ANSI-laden) output. */
-function extractLoginUrl(text: string): string | null {
-  const clean = text.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '').replace(/[\r\n]+/g, ' ');
-  const m = /https?:\/\/[^\s"']+/.exec(clean);
+/** Pull the first OAuth URL out of the login CLI's (ANSI-laden) output.
+ *  CLI 2.1.322 wraps it in an OSC 8 hyperlink (`ESC]8;;URL BEL ... ESC]8;; BEL`)
+ *  on a TTY; left in, the match ran through the BEL and doubled every query
+ *  parameter, so no Claude account could sign in (2026-11-13). Strip OSC as
+ *  well as CSI, and stop the match at any control character. */
+export function extractLoginUrl(text: string): string | null {
+  const clean = text
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
+    .replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '')
+    .replace(/[\r\n]+/g, ' ');
+  const m = /https?:\/\/[^\s"'\x00-\x1f\x7f]+/.exec(clean);
   return m ? m[0] : null;
 }
 
@@ -565,7 +572,9 @@ function extractLoginUrl(text: string): string | null {
 function defaultLoginSpawn(configDir: string, claudePath?: string): ChildProcess {
   const bin = claudePath ?? 'claude';
   return spawn('script', ['-qec', `${bin} auth login --claudeai`, '/dev/null'], {
-    env: { ...process.env, CLAUDE_CONFIG_DIR: configDir, COLUMNS: '1000', TERM: 'xterm-256color' },
+    // FORCE_HYPERLINK=0: no OSC 8 link around the URL (CLI 2.1.322+); the
+    // extractor strips it anyway.
+    env: { ...process.env, CLAUDE_CONFIG_DIR: configDir, COLUMNS: '1000', TERM: 'xterm-256color', FORCE_HYPERLINK: '0' },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
 }
