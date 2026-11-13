@@ -1877,7 +1877,14 @@ gone; the `lg*` functions in `control-room.js` render it.
   fixed-height row per account sorted by state, and a footer with the routing
   summary (Change -> `settings('routing')`) and that provider's extra-credits
   switch (`data-allow-credits`, same `/api/accounts/routing`). Layout follows
-  the SECTION's width, not the viewport: under ~800 px rows go two-line.
+  the LIST's width, not the viewport: under ~800 px rows go two-line. That is a
+  ResizeObserver in `wireLedger` toggling `lg-w1090` / `lg-w800` on
+  `#accountRows`, NOT a CSS container query: WebKit clamps the scroll position
+  when a size container's contents are replaced (`innerHTML`), so in Safari
+  every refresh or row expand threw the page to the top (Chromium unaffected;
+  reproduced in WebKit, `/app/state/pw-webkit/env.sh` runs Playwright WebKit
+  here). Never put `container-type` on anything whose contents get rebuilt.
+  Rows follow the router's order (`policies[provider].order`).
 - **States each get their own mark and word**: Serving (`active`, green edge),
   Ready, Resting (amber, "back ~17:36 / in 1 h 36 m", estimated says so),
   Signed out (red, a Sign in button on the row), Signing in (`signingIn`,

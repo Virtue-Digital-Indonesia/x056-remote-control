@@ -580,8 +580,7 @@ window.createControlRoom = function (engine) {
     grouped.cost.usd=chats.reduce((n,p)=>n+p.cost.usd,0);grouped.cost.unpriced=[...new Set(chats.flatMap(p=>p.cost.unpriced))];grouped.partial=chats.some(p=>p.partial);
     return [...rows.filter(p=>!grouped.projectIds.includes(p.projectId)),grouped];
   }
-  function renderProjectCosts(){ return keepAccountsScroll(renderProjectCostsNow); }
-  function renderProjectCostsNow(){
+  function renderProjectCosts(){
     if(!$('crProjectCosts'))return;
     const rows=costRows(),usd=rows.reduce((n,p)=>n+p.cost.usd,0),tokens=rows.reduce((n,p)=>n+p.usage.input+p.usage.output+p.usage.cacheRead+p.usage.cacheWrite,0);
     const partial=rows.some(p=>p.partial),unknown=[...new Set(rows.flatMap(p=>p.cost.unpriced))],missing=rows.reduce((n,p)=>n+p.missing,0),unstarted=rows.reduce((n,p)=>n+(p.unstarted||0),0);
@@ -843,7 +842,7 @@ window.createControlRoom = function (engine) {
   async function loadAnalytics() {
     if (!$('accountDays')) return;
     const version=++requestVersion, provider=accountProvider;
-    analyticsError='';keepAccountsScroll(()=>{$('accountStatus').textContent='Updating usage…';});
+    analyticsError='';$('accountStatus').textContent='Updating usage…';
     try {
       const [data,policy]=await Promise.all([json('/api/accounts/analytics?days='+accountDays+(provider?'&provider='+provider:'')),json('/api/accounts/routing')]);
       if(version!==requestVersion)return;
@@ -853,8 +852,7 @@ window.createControlRoom = function (engine) {
   function selectedAccounts() { return engine.state().accounts.filter(a=>!accountProvider||a.provider===accountProvider); }
   const creditsAllowed=a=>!!routing?.policies?.[a.provider]?.allowCredits;
   function available(a) {return !a.paused&&!['limited','unauthenticated'].includes(a.state?.kind);}
-  function renderAnalytics() { return keepAccountsScroll(renderAnalyticsNow); }
-  function renderAnalyticsNow() {
+  function renderAnalytics() {
     if(!$('accountStats'))return;
     const accounts=selectedAccounts(), rows=analytics?.rows||[];
     const attempts=rows.reduce((n,r)=>n+r.attempts,0), completed=rows.reduce((n,r)=>n+r.completed,0),reported=rows.reduce((n,r)=>n+r.reported,0),tokens=rows.reduce((n,r)=>n+totalTokens(r),0);
@@ -1088,26 +1086,7 @@ window.createControlRoom = function (engine) {
     const pol = routing?.policies?.[p];
     return `<footer class="lg-gfoot"><span class="lg-route">Routing${pol ? ': <b>' + esc(strategyLabels[pol.strategy] || 'Stay on current') + '</b>' : ''} <button type="button" class="lg-link" data-lg="routing">Change</button></span><label class="lg-switch"><input type="checkbox" role="switch" class="lg-swin" data-allow-credits="${p}" ${pol?.allowCredits ? 'checked' : ''} ${routing ? '' : 'disabled'}><span class="lg-sw" aria-hidden="true"></span>Use extra credits when every ${providerName(p)} account rests</label></footer>`;
   }
-  // Keep the first visible account row where it is across any re-render of the
-  // accounts page (rows, stats, charts, cost card). Chrome's scroll anchoring
-  // hides the shift; Safari has none, so every refresh or expand jumped.
-  let accountAnchoring=false;
-  function keepAccountsScroll(fn){
-    const sc=pageFor('accounts'), rows=$('accountRows');
-    if(accountAnchoring||!sc||sc.hidden||!rows||!sc.scrollTop) return fn();
-    accountAnchoring=true;
-    try{
-      const top=sc.getBoundingClientRect().top;
-      const vis=[...rows.querySelectorAll('.lg-item')].find(el=>el.getBoundingClientRect().bottom>top+8);
-      const key=vis?vis.dataset.account:'', off=(vis||rows).getBoundingClientRect().top-top, before=sc.scrollTop;
-      const out=fn();
-      const now=key?$('accountRows')?.querySelector(`.lg-item[data-account="${CSS.escape(key)}"]`):$('accountRows');
-      if(now){const d=now.getBoundingClientRect().top-top-off; if(Math.abs(d)>0.5) sc.scrollTop=sc.scrollTop+d; else if(sc.scrollTop!==before&&Math.abs(sc.scrollTop-before)>0.5) sc.scrollTop=before;}
-      return out;
-    } finally { accountAnchoring=false; }
-  }
-  function renderAccountRows() { return keepAccountsScroll(renderAccountRowsNow); }
-  function renderAccountRowsNow() {
+  function renderAccountRows() {
     if (!$('accountRows')) return;
     const all = selectedAccounts(), providers = ['codex', 'claude'].filter(p => all.some(a => a.provider === p));
     const ready = all.filter(lgReady).length, needs = all.filter(lgNeedsYou).length;
@@ -1164,6 +1143,11 @@ window.createControlRoom = function (engine) {
   }
   // Delegated once: the rows are rebuilt on every poll, the host is not.
   function wireLedger(host) {
+    // Narrow layouts by the list's own width (was a CSS container query; WebKit clamps the
+    // scroll position when a size container's contents are replaced, so Safari jumped up).
+    const sizeClasses = width => { host.classList.toggle('lg-w1090', width > 0 && width <= 1090); host.classList.toggle('lg-w800', width > 0 && width <= 800); };
+    sizeClasses(host.clientWidth);
+    if (window.ResizeObserver) new ResizeObserver(entries => sizeClasses(Math.round(entries[0].contentRect.width))).observe(host);
     host.addEventListener('click', e => {
       const el = e.target.closest('[data-lg]');
       const find = n => engine.state().accounts.find(a => a.name === n);

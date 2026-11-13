@@ -428,7 +428,7 @@ dialog.modern-prompt:has(.action-detail){width:min(840px,calc(100vw - 32px))}
 @media(max-width:650px){#crArtifacts .artifact-grid{grid-template-columns:minmax(0,1fr)}}
 .login-note{display:block;font-size:10px;line-height:1.5;color:var(--faint);margin-top:5px;overflow-wrap:anywhere}.login-note.soon{color:var(--amber)}#accountDetail>.login-note{font-size:11px;margin:10px 0 0}
 .project-heading .wt-chip{display:inline-block;vertical-align:middle;max-width:70%;margin-left:8px;padding:0 8px;border:1px solid var(--border);border-radius:999px;font:400 11px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}.project-heading .wt-chip[hidden]{display:none}
-#accountRows{container-type:inline-size}
+#accountRows{}
 /* Connected accounts: the Ledger. One fixed-height row per account; state is a shape plus a word. */
 .lg{--lg-row:48px;--lg-cols:132px minmax(180px,1fr) 280px 156px 84px 124px;--lg-fill:var(--muted);border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--bg);font-size:13px}
 html[data-theme=dark] .lg{--lg-fill:#a3a3a3}
@@ -548,42 +548,44 @@ html[data-theme=dark] .lg{--lg-fill:#a3a3a3}
 .lg-actions{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;padding-top:10px;margin-top:4px;border-top:1px solid var(--border)}
 .lg-actions .danger{margin-left:auto}
 .lg :focus-visible{outline:2px solid var(--link);outline-offset:2px;border-radius:4px}
-@container (max-width:1090px){
-  .lg{--lg-cols:116px minmax(140px,1fr) 200px 130px 108px}
-  .lg-life-col,.lg-thead span:nth-child(5){display:none}
-  .lg-amail{display:none}
-  .lg-life-inline{display:inline;flex:none}
-}
+/* was @container (max-width:1090px) on #accountRows; a size container whose contents are replaced makes WebKit clamp the scroll position (Safari jumped to the top). The class is set by a ResizeObserver in wireLedger. */
+
+  :where(#accountRows.lg-w1090) .lg{--lg-cols:116px minmax(140px,1fr) 200px 130px 108px}
+  :where(#accountRows.lg-w1090) .lg-life-col,:where(#accountRows.lg-w1090) .lg-thead span:nth-child(5){display:none}
+  :where(#accountRows.lg-w1090) .lg-amail{display:none}
+  :where(#accountRows.lg-w1090) .lg-life-inline{display:inline;flex:none}
+
 /* Phone and narrow tablet: two-line rows, only the binding window on the second line. */
-@container (max-width:800px){
-  .lg{--lg-row:62px;border-radius:10px}
-  .lg-thead{display:none}
-  .lg-row{padding:0 12px 0 14px;column-gap:10px;row-gap:4px;align-content:center;grid-template-columns:minmax(0,1fr) 148px auto;grid-template-areas:"who status act" "usage time act"}
-  .lg-who{grid-area:who}.lg-status{grid-area:status;justify-self:end}.lg-usage{grid-area:usage;min-width:0}
-  .lg-time{grid-area:time;justify-self:end;flex-direction:row;justify-content:flex-end;gap:5px;align-items:baseline;overflow:hidden}
-  .lg-time:not(:has(.lg-dim)) .lg-main+.lg-sub{display:none}
-  .lg-stale{display:none}
-  .lg-m.lg-ph{display:grid}
-  .st-row-out .lg-time,.st-row-signing .lg-time{display:none}
-  .st-row-prep .lg-usage{display:none}
-  .st-row-prep .lg-time{grid-column:1/3;grid-row:2;justify-self:start;max-width:100%}
-  .lg-act{grid-area:act}
-  .lg-act .lg-kebab{display:none}
-  .lg-act:not(:has(.lg-btn)){display:none}
-  .lg-acct{gap:8px}.lg-chev{display:none}
-  .lg-next{display:none}
-  .lg-meters{flex-direction:row;align-items:center;gap:8px}
-  .lg-meters .lg-m:not(.bind):not(.note){display:none}
-  .lg-m.bind{grid-template-columns:34px minmax(24px,1fr) 32px;gap:6px;flex:1;min-width:0}
-  .lg-mnote .long{display:none}.lg-mnote .short{display:inline}
-  .st-row-out .lg-usage,.st-row-signing .lg-usage{grid-column:1/3}
-  .lg-m.note{padding:0;font-size:11.5px;white-space:nowrap}
-  .lg-item.is-serving::before{top:12px;height:38px}
-  .lg-life-inline .lg-life{padding:0 4px}
-  .lg-detail{grid-template-columns:1fr;padding:12px 14px 14px;gap:14px}
-  .lg-actions .danger{margin-left:0}
-  .lg-ghead{flex-direction:column;gap:2px;padding:12px 14px 8px}
-  .lg-gfoot{padding:10px 14px;gap:10px}
-  .lg-route{width:100%;margin:0}
-}
+/* was @container (max-width:800px) on #accountRows; a size container whose contents are replaced makes WebKit clamp the scroll position (Safari jumped to the top). The class is set by a ResizeObserver in wireLedger. */
+
+  :where(#accountRows.lg-w800) .lg{--lg-row:62px;border-radius:10px}
+  :where(#accountRows.lg-w800) .lg-thead{display:none}
+  :where(#accountRows.lg-w800) .lg-row{padding:0 12px 0 14px;column-gap:10px;row-gap:4px;align-content:center;grid-template-columns:minmax(0,1fr) 148px auto;grid-template-areas:"who status act" "usage time act"}
+  :where(#accountRows.lg-w800) .lg-who{grid-area:who}:where(#accountRows.lg-w800) .lg-status{grid-area:status;justify-self:end}:where(#accountRows.lg-w800) .lg-usage{grid-area:usage;min-width:0}
+  :where(#accountRows.lg-w800) .lg-time{grid-area:time;justify-self:end;flex-direction:row;justify-content:flex-end;gap:5px;align-items:baseline;overflow:hidden}
+  :where(#accountRows.lg-w800) .lg-time:not(:has(.lg-dim)) .lg-main+.lg-sub{display:none}
+  :where(#accountRows.lg-w800) .lg-stale{display:none}
+  :where(#accountRows.lg-w800) .lg-m.lg-ph{display:grid}
+  :where(#accountRows.lg-w800) .st-row-out .lg-time,:where(#accountRows.lg-w800) .st-row-signing .lg-time{display:none}
+  :where(#accountRows.lg-w800) .st-row-prep .lg-usage{display:none}
+  :where(#accountRows.lg-w800) .st-row-prep .lg-time{grid-column:1/3;grid-row:2;justify-self:start;max-width:100%}
+  :where(#accountRows.lg-w800) .lg-act{grid-area:act}
+  :where(#accountRows.lg-w800) .lg-act .lg-kebab{display:none}
+  :where(#accountRows.lg-w800) .lg-act:not(:has(.lg-btn)){display:none}
+  :where(#accountRows.lg-w800) .lg-acct{gap:8px}:where(#accountRows.lg-w800) .lg-chev{display:none}
+  :where(#accountRows.lg-w800) .lg-next{display:none}
+  :where(#accountRows.lg-w800) .lg-meters{flex-direction:row;align-items:center;gap:8px}
+  :where(#accountRows.lg-w800) .lg-meters .lg-m:not(.bind):not(.note){display:none}
+  :where(#accountRows.lg-w800) .lg-m.bind{grid-template-columns:34px minmax(24px,1fr) 32px;gap:6px;flex:1;min-width:0}
+  :where(#accountRows.lg-w800) .lg-mnote .long{display:none}:where(#accountRows.lg-w800) .lg-mnote .short{display:inline}
+  :where(#accountRows.lg-w800) .st-row-out .lg-usage,:where(#accountRows.lg-w800) .st-row-signing .lg-usage{grid-column:1/3}
+  :where(#accountRows.lg-w800) .lg-m.note{padding:0;font-size:11.5px;white-space:nowrap}
+  :where(#accountRows.lg-w800) .lg-item.is-serving::before{top:12px;height:38px}
+  :where(#accountRows.lg-w800) .lg-life-inline .lg-life{padding:0 4px}
+  :where(#accountRows.lg-w800) .lg-detail{grid-template-columns:1fr;padding:12px 14px 14px;gap:14px}
+  :where(#accountRows.lg-w800) .lg-actions .danger{margin-left:0}
+  :where(#accountRows.lg-w800) .lg-ghead{flex-direction:column;gap:2px;padding:12px 14px 8px}
+  :where(#accountRows.lg-w800) .lg-gfoot{padding:10px 14px;gap:10px}
+  :where(#accountRows.lg-w800) .lg-route{width:100%;margin:0}
+
 @media(prefers-reduced-motion:reduce){.lg *,.lg *::before,.lg *::after{animation:none!important;transition:none!important}}
