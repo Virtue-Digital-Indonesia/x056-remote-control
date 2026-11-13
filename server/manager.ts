@@ -10,7 +10,7 @@ import { buildRecap, resolveClaudeTranscript, sessionResetText, withRecoveredCon
 import { findRollout } from '../src/adapters/codex.js';
 import { advisorFor, AUTO_MODEL, CLAUDE_DEFAULT_EFFORT, jevCandidates, teamCandidates } from './decision-maker.js';
 import { CodexAdvisor, TurnWatcher, type AdvisorConsult, type AdvisorTrigger } from './codex-advisor.js';
-import { CodexTurnMeter, TurnResults } from './turn-results.js';
+import { ClaudeContextMeter, CodexTurnMeter, TurnResults } from './turn-results.js';
 import { messageImages } from './message-images.js';
 import { ConversationJournal } from './conversation-journal.js';
 import { OWNER_HIDDEN_LINE, openQuestionLine, withMessageSender, withTeamLine, type MessageSender } from '../src/message-sender.js';
@@ -5002,6 +5002,7 @@ export class SessionManager {
       // pick, then the per-account fallback (seen in the pool's wire below).
       let turnModel = runModel;
       const codexMeter = adapter.id === 'codex' ? new CodexTurnMeter() : undefined;
+      const ctxMeter = adapter.id === 'claude' ? new ClaudeContextMeter() : undefined;
       const runWith: typeof runFn = router
         ? (async (o: Parameters<typeof runFn>[0]) => {
             // decideModelEffort reads history, the decision log, turn results
@@ -5098,8 +5099,9 @@ export class SessionManager {
               }
             }
           }
+          if (ctxMeter) { try { ctxMeter.observe(e as Record<string, unknown>); } catch { /* never break the stream */ } }
           if (adapter.id === 'claude' && e.type === 'result') {
-            try { const r = this.turnResults().record(sessionId, e as Record<string, unknown>); if (r) emit('turn_result', r as unknown as Record<string, unknown>); } catch { /* never break the stream */ }
+            try { const r = this.turnResults().record(sessionId, e as Record<string, unknown>, ctxMeter?.contextTokens); if (r) emit('turn_result', r as unknown as Record<string, unknown>); } catch { /* never break the stream */ }
           }
           // Codex has no `result` event: its turn result is metered off the
           // stream and written when the turn ends, so the agent tree's main

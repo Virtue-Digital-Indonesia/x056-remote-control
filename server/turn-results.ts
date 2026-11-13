@@ -23,6 +23,32 @@ export interface TurnResult {
   totalCostUsd?: number;
   /** Per model: cost and tokens, e.g. the main model and its advisor. */
   models: { model: string; costUsd?: number; inputTokens?: number; outputTokens?: number }[];
+  /** What the NEXT request carries: the last main-thread assistant message's
+   *  input + cache read + cache creation tokens. Absent on older rows. */
+  contextTokens?: number;
+  /** The model's window from `result.modelUsage` (largest if several);
+   *  absent when the result did not say -- never guessed. */
+  contextWindow?: number;
+}
+
+/**
+ * Reads a Claude turn's stream for the context the conversation now holds.
+ * Only the MAIN thread counts (a subagent / sidechain entry has its own,
+ * smaller window), and only the LAST assistant message: its usage is what the
+ * next request carries, whereas summing a turn's messages counts the same
+ * cached prefix once per step.
+ */
+export class ClaudeContextMeter {
+  private tokens: number | undefined;
+  observe(e: Record<string, unknown>): void {
+    if (e.type !== 'assistant' || e.parent_tool_use_id || e.isSidechain) return;
+    const m = (e.message ?? {}) as { usage?: Record<string, unknown>; model?: unknown };
+    if (m.model === '<synthetic>' || !m.usage) return;
+    const n = (k: string) => (typeof m.usage![k] === 'number' ? (m.usage![k] as number) : 0);
+    const t = n('input_tokens') + n('cache_read_input_tokens') + n('cache_creation_input_tokens');
+    if (t > 0) this.tokens = t;
+  }
+  get contextTokens(): number | undefined { return this.tokens; }
 }
 
 export class TurnResults {
@@ -30,9 +56,9 @@ export class TurnResults {
   constructor(stateDir: string) { this.dir = join(stateDir, 'turn-results'); }
 
   /** From a Claude stream `result` event. Ignores anything else. */
-  record(sessionId: string, e: Record<string, unknown>): TurnResult | undefined {
+  record(sessionId: string, e: Record<string, unknown>, contextTokens?: number): TurnResult | undefined {
     if (e.type !== 'result' || !/^[A-Za-z0-9-]{8,64}$/.test(sessionId)) return undefined;
-    const usage = (e.modelUsage ?? {}) as Record<string, { costUSD?: number; inputTokens?: number; outputTokens?: number; cacheReadInputTokens?: number; cacheCreationInputTokens?: number }>;
+    const usage = (e.modelUsage ?? {}) as Record<string, { costUSD?: number; contextWindow?: number; inputTokens?: number; outputTokens?: number; cacheReadInputTokens?: number; cacheCreationInputTokens?: number }>;
     const r: TurnResult = {
       at: new Date().toISOString(),
       sessionId,
@@ -46,6 +72,9 @@ export class TurnResults {
         outputTokens: u.outputTokens,
       })),
     };
+    const windows = Object.values(usage).map((u) => u.contextWindow).filter((w): w is number => typeof w === 'number' && w > 0);
+    if (windows.length) r.contextWindow = Math.max(...windows);
+    if (typeof contextTokens === 'number' && contextTokens > 0) r.contextTokens = contextTokens;
     mkdirSync(this.dir, { recursive: true });
     appendFileSync(join(this.dir, sessionId + '.jsonl'), JSON.stringify(r) + '\n', { mode: 0o600 });
     return r;
