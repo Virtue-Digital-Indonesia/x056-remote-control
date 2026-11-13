@@ -406,6 +406,21 @@ export function noticeFor(kind: string, data: Record<string, unknown>, ctx: Noti
         { title: 'MCP sign-in', tag: `x056-mcp-oauth-${name}`, link: '/?mcp=servers' });
     }
 
+    case 'login_expiry': {
+      // A Claude login's refresh token is about to run out (server/login-expiry.ts).
+      const name = cutWords(String(data.label || data.account || 'A Claude account'), 40);
+      const threshold = Number(data.threshold);
+      const days = Math.max(0, Number(data.daysLeft) || 0);
+      const exp = Number(data.expiresAt);
+      const date = Number.isFinite(exp) ? new Date(exp).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: ctx.timeZone || 'Asia/Jakarta' }) : '';
+      const expired = threshold === 0;
+      const heading = expired ? `Account ${name} login has expired` : `Account ${name} signs out in ${days} day${days === 1 ? '' : 's'}`;
+      const body = expired ? 'Sign in again from Accounts now.' : `Sign in again from Accounts before ${date}.`;
+      const urgent = threshold <= 3;
+      return make(urgent ? 'urgent' : 'normal', 'needs_you', body, `login-expiry:${data.account}:${threshold}:${exp}`,
+        { title: cutWords(heading, TITLE_MAX), tag: `x056-login-expiry-${data.account}`, link: '/?accounts=1' });
+    }
+
     case 'bot_notice': {
       // The Bot's own push (notify_user): its words, its link.
       const at = String(data.at || ctx.at || '');
@@ -469,4 +484,4 @@ export function noticeFor(kind: string, data: Record<string, unknown>, ctx: Noti
 }
 
 /** Which kinds noticeFor can answer, so the emitter skips the rest cheaply. */
-export const NOTICE_KINDS = new Set(['question', 'mcp_approval', 'session_done', 'session_error', 'conversation_settled', 'supervisor', 'autopilot', 'delegate_report', 'cron_failed', 'mcp_oauth', 'turn_orphaned', 'restart_interrupted', 'bot_notice', 'limit_continue', 'limit_resume', 'storage_manifest', 'question_agent_action']);
+export const NOTICE_KINDS = new Set(['question', 'mcp_approval', 'session_done', 'session_error', 'conversation_settled', 'supervisor', 'autopilot', 'delegate_report', 'cron_failed', 'mcp_oauth', 'login_expiry', 'turn_orphaned', 'restart_interrupted', 'bot_notice', 'limit_continue', 'limit_resume', 'storage_manifest', 'question_agent_action']);

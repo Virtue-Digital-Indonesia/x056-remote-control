@@ -24,6 +24,8 @@ const specs=[{name:'primary',configDir:join(dir,'primary')},{name:'backup',confi
 for(const file of ['workspace.js','workspace.css','gsap.min.js','motion.js','terminal.js','agent-tree.js','composer-format.js'])symlinkSync(resolve('server/public',file),join(pub,file));
 const registry=AccountRegistry.init(join(state,'accounts.json'),specs);registry.markOk('primary');registry.markLimited('backup',Math.floor(Date.now()/1000)+3600);registry.markOk('chatgpt');
 for(const s of specs) { mkdirSync(s.configDir,{recursive:true});writeFileSync(join(s.configDir,'.claude.json'),JSON.stringify({oauthAccount:{displayName:s.name==='primary'?'Personal workspace':'Backup workspace',emailAddress:s.name+'@example.test'}})); }
+// X056_TEST_LOGIN_EXPIRY=1: primary's login ends in 3 days, backup's in 60.
+if(process.env.X056_TEST_LOGIN_EXPIRY==='1')for(const [n,days] of [['primary',3],['backup',60]] as const)writeFileSync(join(dir,n,'.credentials.json'),JSON.stringify({claudeAiOauth:{accessToken:'x',refreshToken:'y',expiresAt:Date.now()+36e5,refreshTokenExpiresAt:Date.now()+days*864e5+36e5}}));
 const projects=ProjectRegistry.load(join(state,'projects.json'));
 const many = process.env.X056_TEST_MANY === '1';
 const p=projects.create('Website refresh',dir), p2=projects.create('Research workspace',dir);

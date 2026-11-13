@@ -3149,6 +3149,14 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     }
   } catch (e) {}
 
+  // /?accounts=1 (a "signs out soon" notice) opens the Accounts view.
+  try {
+    if (new URLSearchParams(location.search).get('accounts') === '1') {
+      history.replaceState(null, '', location.pathname);
+      setTimeout(function () { if (controlRoom) controlRoom.showAccounts(); }, 400);
+    }
+  } catch (e) {}
+
   $('defaultsSave').addEventListener('click', function () {
     var map = {};
     [].slice.call(defaultsList.querySelectorAll('select')).forEach(function (sel) { if (sel.value) map[sel.getAttribute('data-model')] = sel.value; });

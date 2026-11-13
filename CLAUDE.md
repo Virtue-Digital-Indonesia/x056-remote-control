@@ -294,6 +294,19 @@ failover happens to land on the right one — which reads as "randomly broken":
   /api/accounts/baseline` shows that baseline and which accounts lag; `POST
   /api/accounts/provision` re-applies it.
 
+- **Login expiry warning (2026-11-13).** A Claude login ends when its OAuth
+  REFRESH token reaches its lifetime; the CLI then empties the tokens in
+  `.credentials.json` and the account is signed out (j and n, 10-12 Nov).
+  `src/login-expiry.ts` reads `claudeAiOauth.refreshTokenExpiresAt` straight
+  from that file (read-only JSON, never launches the CLI, cached 60 s per
+  account); `GET /api/accounts` rows carry `loginExpiresAt` / `loginDaysLeft`
+  and the panel shows "Signs in again by <date> (N days)" (amber at <= 10
+  days). `server/login-expiry.ts` ticks at boot + 15 s and every 30 min and
+  emits ONE `login_expiry` event per Claude account per threshold (10, 3, 1
+  days, expired-with-tokens-still-present), remembered in
+  `state/login-expiry.json` and reset when the expiry moves forward (a
+  re-login). `noticeFor`: normal at 10, urgent `needs_you` at <= 3, link
+  `/?accounts=1`. Paused and unauthenticated accounts are skipped.
 - **Codex models reach plans at different times, so failover checks.** The
   catalog is server-side, per account AND per `client_version`: GPT-6.1-Sol
   (2026-09-29) was offered only to client >=0.159.0 and only to the Pro

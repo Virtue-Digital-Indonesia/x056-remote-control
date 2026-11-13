@@ -71,6 +71,7 @@ import type { WebAuthnService, SessionStore } from './webauthn.js';
 import { Public, readCookie } from './auth.guard.js';
 import type { RegistrationResponseJSON, AuthenticationResponseJSON } from '@simplewebauthn/server';
 import type { PushSubscription } from 'web-push';
+import { cachedLoginExpiry, loginDaysLeft } from '../src/login-expiry.js';
 
 const IMG_EXT: Record<string, string> = {
   'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
@@ -1807,7 +1808,9 @@ export class ApiController {
         : acct.state.kind === 'limited' && acct.state.until <= nowSec
           ? ({ kind: 'ok' } as const)
           : acct.state;
-      const base = { ...acct, providerLabel: adapter.label, state, displayName: acct.label || id.displayName || id.email || (acct.provider === 'codex' ? 'ChatGPT account' : 'Claude account'), email: id.email, active: acct.name === activeByProvider.get(acct.provider) };
+      const lx = acct.provider === 'claude' && !signedOut ? cachedLoginExpiry(acct.configDir, nowMs) : null;
+      const loginFields = lx?.expiresAt ? { loginExpiresAt: lx.expiresAt, loginDaysLeft: loginDaysLeft(lx.expiresAt, nowMs) } : {};
+      const base = { ...acct, ...loginFields, providerLabel: adapter.label, state, displayName: acct.label || id.displayName || id.email || (acct.provider === 'codex' ? 'ChatGPT account' : 'Claude account'), email: id.email, active: acct.name === activeByProvider.get(acct.provider) };
       // A provider with no pollable usage endpoint (e.g. Codex on a ChatGPT
       // plan) simply shows no usage bars — never an error.
       if (!adapter.fetchUsage) return { ...base, quota: null };
