@@ -36,6 +36,7 @@ import { OAuthStore } from './oauth.js';
 import { McpOAuth } from './mcp-oauth.js';
 import { McpOAuthController, MCP_OAUTH } from './mcp-oauth.controller.js';
 import { WebAuthnService, SessionStore } from './webauthn.js';
+import { LoginExpiryMonitor } from './login-expiry.js';
 import { STORAGE_SWEEPER, StorageApprovers, StorageSweeper, type StorageSweeperOptions } from './storage-sweeper.js';
 import { StorageController, STORAGE_APPROVERS } from './storage.controller.js';
 import { DiagnosticsController, DIAGNOSTICS_STATE_DIR } from './loop-watchdog.js';
@@ -216,6 +217,9 @@ export function buildModule(cfg: GatewayConfig): unknown {
   // The Bot's clock: the morning brief and the digest flush (server/bot.ts).
   // Unref'd; stopped in manager.onModuleDestroy. Idle while the Bot is off.
   manager.bot().start();
+  // Warn before a Claude login's refresh token runs out (reads .credentials.json only).
+  const loginExpiry = new LoginExpiryMonitor({ stateDir: cfg.stateDir, accounts: () => AccountRegistry.load(join(cfg.stateDir, 'accounts.json')).list(), emit: (k, d) => manager.broadcast(k, d) });
+  loginExpiry.start();
 
   // Claude Design's browser login, per account. Must outlive a turn: the
   // operator authorizes in a browser and pastes a code back.
@@ -285,6 +289,6 @@ export function buildModule(cfg: GatewayConfig): unknown {
       { provide: APP_GUARD, useFactory: (reflector: Reflector) => new AuthGuard(cfg.token, sessions, reflector, oauth), inject: [Reflector] },
     ],
   })
-  class AppModule { onModuleDestroy(): void { mcpOAuth.stop(); storage.stop(); manager.bot().stop(); } }
+  class AppModule { onModuleDestroy(): void { mcpOAuth.stop(); storage.stop(); loginExpiry.stop(); manager.bot().stop(); } }
   return AppModule;
 }

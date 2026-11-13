@@ -367,3 +367,4 @@ dialog.modern-prompt:has(.action-detail){width:min(840px,calc(100vw - 32px))}
 
 /* A long-press opens the conversation menu on touch; without this iOS shows its own link preview instead. */
 [data-conv-project],.cr-task,.stage-conversation,.running-conversation{-webkit-touch-callout:none}
+.login-note{display:block;font-size:10px;line-height:1.5;color:var(--faint);margin-top:5px;overflow-wrap:anywhere}.login-note.soon{color:var(--amber)}#accountDetail>.login-note{font-size:11px;margin:10px 0 0}
