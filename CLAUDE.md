@@ -474,6 +474,24 @@ message per turn over `--input-format stream-json`. A turn now ends at the
   before `runOn` has nothing to resolve it, so it hangs forever and a stop
   cannot clear it: the abort path waits on the same promise.
   `X056_PERSISTENT=off` restores a process per turn, for BOTH providers.
+- **Live streaming (Claude only).** Both argv builders pass
+  `--include-partial-messages` (kill switch `X056_PARTIAL_MESSAGES=off`) and
+  `--permission-prompts none` (CLI 2.1.259+, insurance on top of
+  `--dangerously-skip-permissions`: a prompt is denied, never hangs;
+  `X056_PERMISSION_PROMPTS=off` omits it). The CLI then emits `stream_event`
+  lines. They go ONLY to `TurnOptions.onDelta` (the pool's `deltaSink`, or the
+  one-shot wrapper): never the turn sink, so the failover classifier, metrics,
+  tap, turn-results and the idle limit watcher never see them; they still
+  count as output (`lastOutput`, `queryOpen`, activity) and are parsed once.
+  `src/stream-delta.ts` keeps main-thread `text_delta`s (no `parent_tool_use_id`,
+  no tool-input or thinking deltas) and `DeltaCoalescer` joins them to at most
+  ~10 events/s. The manager emits `assistant_delta {sessionId, projectId,
+  messageId, blockIndex, text}` through `emitTransient`: subscribers only,
+  never the journal, replay buffer, read-state, push or live activities. The
+  panel grows one plain-text `.msg.live-stream` bubble, replaced by the real
+  `assistant_text` (or removed at `session_done`/`session_error`); a reload or
+  a second tab just shows the final message. iOS ignores the unknown kind
+  (`default: break`).
 - **Codex has the same thing, over `codex app-server`.** `codex exec --json`
   has no streaming input, so Codex used to be one process per turn. The app
   server is JSON-RPC on stdio with the primitives the pool needs — `thread/start`,

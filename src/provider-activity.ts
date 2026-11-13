@@ -93,6 +93,11 @@ export class ProviderActivity {
   observe(provider: 'codex' | 'claude', line: string, owner?: unknown): void {
     let m: any;
     try { m = JSON.parse(line); } catch { return; }
+    this.observeParsed(provider, m, owner);
+  }
+
+  /** `observe` for a line the caller already parsed (live deltas are frequent; parse them once). */
+  observeParsed(provider: 'codex' | 'claude', m: any, owner?: unknown): void {
     if (!m || typeof m !== 'object') return;
     if (provider === 'claude') {
       // Claude task lifecycle survives a parent `result`. A subagent's result

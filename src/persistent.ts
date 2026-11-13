@@ -87,6 +87,8 @@ interface Live {
    *  The source names the account the process was SPAWNED on: `opts` is the
    *  latest turn's, which a held turn may have routed elsewhere. */
   idleSink?: (e: RawEvent, src?: IdleSource) => void;
+  /** Live stream_event partials; see TurnOptions.onDelta. */
+  deltaSink?: (e: RawEvent) => void;
   /** The account (config dir) this process was spawned on. */
   configDir: string;
   /** An out-of-turn usage limit hit this process's account (markLimitHit): it
@@ -555,6 +557,16 @@ export class PersistentTurns {
       if (entry.exited) return;
       if (!line.trim().startsWith('{')) continue;
       const { events, turnEnded, readyNow } = this.transport.ingest(entry.st, line);
+      // Live partials (--include-partial-messages) are frequent: they are parsed
+      // once, by ingest, and go ONLY to the delta sink -- never to the turn
+      // sink (failover classifier, metrics) or the idle sink (limit watcher).
+      if (this.transport.id === 'claude' && events.length === 1 && events[0].type === 'stream_event') {
+        const se = events[0];
+        entry.activity.observeParsed('claude', se);
+        if (!(se as { parent_tool_use_id?: unknown }).parent_tool_use_id) entry.queryOpen = true;
+        try { entry.deltaSink?.(se); } catch { /* a sink must never break the stream */ }
+        continue;
+      }
       entry.activity.observe(this.transport.id, line, entry.st.ext.threadId);
       if (turnEnded) entry.activity.endTurn();
       // The main session's reply is in progress from its first message until
@@ -672,6 +684,7 @@ export class PersistentTurns {
     entry.sink = o.onEvent;
     // Refreshed each turn: the newest caller is the one whose UI is listening.
     if (o.onIdleEvent) entry.idleSink = o.onIdleEvent;
+    if (o.onDelta) entry.deltaSink = o.onDelta;
     const done = new Promise<TurnExit>((resolve) => { entry.finish = resolve; });
     // Only this turn's stderr can explain this turn.
     if (!midReply) entry.stderr.reset();

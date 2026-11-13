@@ -1,6 +1,7 @@
 import type { ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import type { RawEvent } from './types.js';
+import { partialMessagesEnabled, permissionPromptsArgs } from './stream-delta.js';
 import { disallowedToolsArgs, normalizeDisallowedTools, type TurnOptions } from './turn.js';
 
 /**
@@ -108,6 +109,8 @@ export class ClaudeTransport implements Transport {
       '--output-format', 'stream-json',
       '--verbose',
       '--dangerously-skip-permissions',
+      ...permissionPromptsArgs(),
+      ...(partialMessagesEnabled() ? ['--include-partial-messages'] : []),
       ...(o.appendSystemPrompt ? ['--append-system-prompt', o.appendSystemPrompt] : []),
       ...(o.mcp ? ['--mcp-config', o.mcp.configPath] : []),
       ...(o.model ? ['--model', o.model] : []),
