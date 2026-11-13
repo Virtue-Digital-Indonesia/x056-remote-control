@@ -580,7 +580,8 @@ window.createControlRoom = function (engine) {
     grouped.cost.usd=chats.reduce((n,p)=>n+p.cost.usd,0);grouped.cost.unpriced=[...new Set(chats.flatMap(p=>p.cost.unpriced))];grouped.partial=chats.some(p=>p.partial);
     return [...rows.filter(p=>!grouped.projectIds.includes(p.projectId)),grouped];
   }
-  function renderProjectCosts(){
+  function renderProjectCosts(){ return keepAccountsScroll(renderProjectCostsNow); }
+  function renderProjectCostsNow(){
     if(!$('crProjectCosts'))return;
     const rows=costRows(),usd=rows.reduce((n,p)=>n+p.cost.usd,0),tokens=rows.reduce((n,p)=>n+p.usage.input+p.usage.output+p.usage.cacheRead+p.usage.cacheWrite,0);
     const partial=rows.some(p=>p.partial),unknown=[...new Set(rows.flatMap(p=>p.cost.unpriced))],missing=rows.reduce((n,p)=>n+p.missing,0),unstarted=rows.reduce((n,p)=>n+(p.unstarted||0),0);
@@ -842,7 +843,7 @@ window.createControlRoom = function (engine) {
   async function loadAnalytics() {
     if (!$('accountDays')) return;
     const version=++requestVersion, provider=accountProvider;
-    analytics=null;analyticsError='';renderAnalytics();$('accountStatus').textContent='Updating usage…';
+    analyticsError='';keepAccountsScroll(()=>{$('accountStatus').textContent='Updating usage…';});
     try {
       const [data,policy]=await Promise.all([json('/api/accounts/analytics?days='+accountDays+(provider?'&provider='+provider:'')),json('/api/accounts/routing')]);
       if(version!==requestVersion)return;
@@ -852,7 +853,8 @@ window.createControlRoom = function (engine) {
   function selectedAccounts() { return engine.state().accounts.filter(a=>!accountProvider||a.provider===accountProvider); }
   const creditsAllowed=a=>!!routing?.policies?.[a.provider]?.allowCredits;
   function available(a) {return !a.paused&&!['limited','unauthenticated'].includes(a.state?.kind);}
-  function renderAnalytics() {
+  function renderAnalytics() { return keepAccountsScroll(renderAnalyticsNow); }
+  function renderAnalyticsNow() {
     if(!$('accountStats'))return;
     const accounts=selectedAccounts(), rows=analytics?.rows||[];
     const attempts=rows.reduce((n,r)=>n+r.attempts,0), completed=rows.reduce((n,r)=>n+r.completed,0),reported=rows.reduce((n,r)=>n+r.reported,0),tokens=rows.reduce((n,r)=>n+totalTokens(r),0);
@@ -1086,13 +1088,36 @@ window.createControlRoom = function (engine) {
     const pol = routing?.policies?.[p];
     return `<footer class="lg-gfoot"><span class="lg-route">Routing${pol ? ': <b>' + esc(strategyLabels[pol.strategy] || 'Stay on current') + '</b>' : ''} <button type="button" class="lg-link" data-lg="routing">Change</button></span><label class="lg-switch"><input type="checkbox" role="switch" class="lg-swin" data-allow-credits="${p}" ${pol?.allowCredits ? 'checked' : ''} ${routing ? '' : 'disabled'}><span class="lg-sw" aria-hidden="true"></span>Use extra credits when every ${providerName(p)} account rests</label></footer>`;
   }
-  function renderAccountRows() {
+  // Keep the first visible account row where it is across any re-render of the
+  // accounts page (rows, stats, charts, cost card). Chrome's scroll anchoring
+  // hides the shift; Safari has none, so every refresh or expand jumped.
+  let accountAnchoring=false;
+  function keepAccountsScroll(fn){
+    const sc=pageFor('accounts'), rows=$('accountRows');
+    if(accountAnchoring||!sc||sc.hidden||!rows||!sc.scrollTop) return fn();
+    accountAnchoring=true;
+    try{
+      const top=sc.getBoundingClientRect().top;
+      const vis=[...rows.querySelectorAll('.lg-item')].find(el=>el.getBoundingClientRect().bottom>top+8);
+      const key=vis?vis.dataset.account:'', off=(vis||rows).getBoundingClientRect().top-top, before=sc.scrollTop;
+      const out=fn();
+      const now=key?$('accountRows')?.querySelector(`.lg-item[data-account="${CSS.escape(key)}"]`):$('accountRows');
+      if(now){const d=now.getBoundingClientRect().top-top-off; if(Math.abs(d)>0.5) sc.scrollTop=sc.scrollTop+d; else if(sc.scrollTop!==before&&Math.abs(sc.scrollTop-before)>0.5) sc.scrollTop=before;}
+      return out;
+    } finally { accountAnchoring=false; }
+  }
+  function renderAccountRows() { return keepAccountsScroll(renderAccountRowsNow); }
+  function renderAccountRowsNow() {
     if (!$('accountRows')) return;
     const all = selectedAccounts(), providers = ['codex', 'claude'].filter(p => all.some(a => a.provider === p));
     const ready = all.filter(lgReady).length, needs = all.filter(lgNeedsYou).length;
     $('accountCount').textContent = all.length;
     if ($('accountSub')) $('accountSub').textContent = all.length ? `${ready} ready${needs ? ' · ' + needs + ' need you to sign in' : ''}` : '';
-    const cmp = (x, y) => lgStatus(x).rank - lgStatus(y).rank || accountName(x).localeCompare(accountName(y), undefined, { numeric: true, sensitivity: 'base' }) || x.name.localeCompare(y.name);
+    // Rows follow the router's own order for that provider (Settings > Routing), so the table
+    // reads top to bottom the way failover tries the accounts. Until the policy has loaded, and
+    // for an account missing from it, fall back to state then name.
+    const routeIndex = a => { const o = routing?.policies?.[a.provider]?.order; const i = o ? o.indexOf(a.name) : -1; return i < 0 ? Infinity : i; };
+    const cmp = (x, y) => { const rx = routeIndex(x), ry = routeIndex(y); if (rx !== ry) return rx < ry ? -1 : 1; return lgStatus(x).rank - lgStatus(y).rank || accountName(x).localeCompare(accountName(y), undefined, { numeric: true, sensitivity: 'base' }) || x.name.localeCompare(y.name); };
     const html = providers.length ? `<div class="lg"><div class="lg-thead" aria-hidden="true"><span>Status</span><span>Account</span><span>Usage</span><span>Back / resets</span><span>Sign-in</span><span></span></div>${providers.map(p => {
       const list = all.filter(a => a.provider === p).sort(cmp);
       return `<section class="lg-group" aria-label="${providerName(p)} accounts">${lgGroupHead(p, list)}<ul class="lg-list">${list.map(a => lgRow(a)).join('')}</ul>${lgGroupFoot(p)}</section>`;
@@ -1403,7 +1428,7 @@ window.createControlRoom = function (engine) {
         status.textContent='Unsaved changes';button.focus();
       });
       form.onsubmit=async e=>{e.preventDefault();const controls=[...form.querySelectorAll('button,select')],disabled=controls.map(c=>c.disabled);controls.forEach(c=>c.disabled=true);status.textContent='Saving…';
-        try{routing=await json('/api/accounts/routing',{provider:form.dataset.provider,strategy:select.value,order:[...form.querySelectorAll('[data-account]')].map(li=>li.dataset.account)});await engine.pollAccounts();renderRouting();status.textContent='Routing saved';}
+        try{routing=await json('/api/accounts/routing',{provider:form.dataset.provider,strategy:select.value,order:[...form.querySelectorAll('[data-account]')].map(li=>li.dataset.account)});await engine.pollAccounts();renderAccountRows();status.textContent='Routing saved';}
         catch(err){status.textContent=err.message;}
         finally{controls.forEach((c,i)=>c.disabled=disabled[i]);}
       };

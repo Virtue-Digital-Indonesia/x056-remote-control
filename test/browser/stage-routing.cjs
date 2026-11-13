@@ -15,7 +15,7 @@ const base=process.argv[2]||'http://127.0.0.1:8767';
  await page.locator('#crCostDetails').click();await page.waitForSelector('#projectCostDetails[open]');await page.mouse.click(5,5);await page.waitForSelector('#projectCostDetails[open]',{state:'detached'});
  await page.locator('#crSettings').click();await page.locator('[data-settings=routing]').click();await page.waitForSelector('.routing-policy');
  const form=page.locator('.routing-policy[data-provider=claude]');await form.locator('[data-strategy]').selectOption('round-robin');await form.locator('[data-move="1"]').first().click();await form.locator('button.cr-primary').click();await page.waitForFunction(()=>document.querySelector('.routing-policy[data-provider=claude] [data-save-status]').textContent==='Routing saved');
- const policy=await (await context.request.get(base+'/api/accounts/routing',{headers:{Authorization:'Bearer browser-fixture-token-0123456789'}})).json();assert.deepEqual(policy.policies.claude,{strategy:'round-robin',order:['backup','primary']});
+ const policy=await (await context.request.get(base+'/api/accounts/routing',{headers:{Authorization:'Bearer browser-fixture-token-0123456789'}})).json();assert.deepEqual(policy.policies.claude,{strategy:'round-robin',order:['backup','primary'],allowCredits:false});
  await page.screenshot({path:'/tmp/x056-routing.png'});await page.keyboard.press('Escape');await page.waitForSelector('#displayPreferences[open]',{state:'detached'});
  await page.locator('#crBoardTab').click();const cards=await page.locator('.cr-task').evaluateAll(es=>es.map(e=>({project:e.dataset.project,session:e.dataset.session})));
  await page.locator('.cr-task').first().click();await page.locator('#prompt').fill('Keep this draft while refreshing.');

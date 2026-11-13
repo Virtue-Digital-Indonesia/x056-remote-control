@@ -33,6 +33,9 @@ const accounts = () => [
     const page = await context.newPage(); page.on('pageerror', e => errors.push(e.message));
     const posts = [];
     await page.route('**/api/accounts', route => route.request().method() === 'GET' ? route.fulfill({ json: accounts() }) : route.continue());
+    // rows follow the router's own order (Settings > Routing), not state or name
+    const order = { claude: ['c7', 'c4', 'c1', 'c8', 'c2', 'c3', 'c5', 'c6'], codex: ['g3', 'g1', 'g2'] };
+    await page.route('**/api/accounts/routing', route => route.request().method() === 'GET' ? route.fulfill({ json: { autoSwitch: { claude: true, codex: true }, policies: { claude: { strategy: 'priority', order: order.claude, allowCredits: false }, codex: { strategy: 'priority', order: order.codex, allowCredits: false } } } }) : route.continue());
     await page.route('**/api/accounts/active', route => { posts.push(route.request().postDataJSON()); route.fulfill({ json: { ok: true } }); });
     await page.goto(base + '/accounts');
     await page.waitForFunction(() => document.querySelectorAll('.lg-item').length === 11);
@@ -47,6 +50,8 @@ const accounts = () => [
     assert.equal(await page.locator('.lg-group').nth(0).locator('.lg-item').count(), 3);
     assert.equal(await page.locator('.lg-group').nth(1).locator('.lg-item').count(), 8);
     assert.equal(await page.locator('#accountCount').textContent(), '11');
+    await page.waitForFunction(o => [...document.querySelectorAll('.lg-group')[1].querySelectorAll('.lg-item')].map(e => e.dataset.account).join() === o, order.claude.join());
+    assert.deepEqual(await page.locator('.lg-group').nth(0).locator('.lg-item').evaluateAll(r => r.map(e => e.dataset.account)), order.codex, 'ChatGPT rows follow the routing order');
 
     // serving marker on the active account only, per provider
     assert.deepEqual(await page.locator('.lg-item.is-serving').evaluateAll(r => r.map(x => x.dataset.account).sort()), ['c1', 'g1']);
