@@ -213,6 +213,24 @@ function delegateMarker() {
   return !SELF.sessionId && (of || id) ? { delegate: { of, id } } : {};
 }
 
+/** Signed caller identity (state store phase 2). The manager wires
+ *  X056_CALLER_SIG into each conversation's / delegate's bridge env; the stdio
+ *  bridge sends it on EVERY request with the identity it signs:
+ *    X-X056-Caller: <pid>/<sid>   or   delegate:<delegateId>@<pid>/<sid>
+ *    X-X056-Caller-Sig: <hex HMAC>
+ *  Only the stdio bridge (x056-mcp.mjs) calls this. The HTTP /mcp endpoint runs
+ *  in the gateway process with its own api() and must send neither header:
+ *  there X-X056-Caller means "an agent borrowing operator rights" (403). */
+export function callerHeaders(env = process.env) {
+  const sig = env.X056_CALLER_SIG || '';
+  if (!/^[0-9a-f]{64}$/i.test(sig)) return {};
+  const pid = env.X056_SELF_PROJECT_ID || '', sid = env.X056_SELF_SESSION_ID || '';
+  if (pid && sid) return { 'X-X056-Caller': `${pid}/${sid}`, 'X-X056-Caller-Sig': sig };
+  const id = env.X056_DELEGATE_ID || '', of = env.X056_DELEGATE_OF || '';
+  if (id && of.indexOf('/') > 0) return { 'X-X056-Caller': `delegate:${id}@${of}`, 'X-X056-Caller-Sig': sig };
+  return {};
+}
+
 /** The tools this bridge advertises: everyone's, plus the Bot's own for the Bot. */
 export function listTools() { return IS_BOT ? [...TOOLS, ...BOT_TOOLS] : TOOLS; }
 
@@ -780,6 +798,12 @@ const STATE_TOOLS = [
     { id: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 200 } },
     ['id'],
   ],
+  [
+    'state_pin',
+    'Pin (or unpin) a shared state record so its live fields appear in a "[Pinned state]" block at the top of every turn of a project or space, up to 12 records per scope. scope defaults to your own project (project:<id>); you may also use your project\'s space (space:<id>, see memory_context). Pin the records a project keeps relying on, such as its release and ownership.',
+    { entity_id: { type: 'string', description: 'type:slug, e.g. release:x056-prod' }, pinned: { type: 'boolean' }, scope: { type: 'string', description: 'project:<id> or space:<id>; default your own project' } },
+    ['entity_id', 'pinned'],
+  ],
 ];
 for (const [name, description, properties, required] of STATE_TOOLS)
   TOOLS.push({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } });
@@ -893,6 +917,18 @@ async function callStateTool(api, name, args) {
     const r = await api('/api/state/history?' + q);
     const revisions = Array.isArray(r.revisions) ? r.revisions : [];
     return result(revisions.length ? revisions.map((v) => `rev ${v.revision} · ${v.at} · ${v.actor}\n  ${v.reason}\n` + Object.entries(v.changes || {}).map(([n, c]) => `  ${n}: ${JSON.stringify(c.before?.value ?? c.before ?? null)} -> ${JSON.stringify(c.after?.value ?? c.after ?? null)}${c.after?.basis ? ' [' + c.after.basis + ']' : ''}`).join('\n')).join('\n') : 'no revisions', { revisions });
+  }
+  if (name === 'state_pin') {
+    const dg = !SELF.sessionId && process.env.X056_DELEGATE_ID ? { delegate: { of: process.env.X056_DELEGATE_OF || '', id: process.env.X056_DELEGATE_ID }, from: process.env.X056_RELAY_FROM || undefined } : {};
+    const ownPid = SELF.projectId || (dg.delegate ? String(dg.delegate.of).split('/')[0] : '');
+    const scope = args.scope || (ownPid ? `project:${ownPid}` : '');
+    if (!scope) throw new Error('scope is required (project:<id> or space:<id>)');
+    try {
+      const r = await api('/api/state/pins', { method: 'POST', body: JSON.stringify({ scope, entityId: args.entity_id, pinned: args.pinned, ...caller, ...dg }) });
+      const pins = Array.isArray(r.pins) ? r.pins : [];
+      const text = `${args.pinned ? 'pinned' : 'unpinned'} ${args.entity_id} in ${r.scopeKey} (${pins.length} of ${r.limit})` + (pins.length ? '\n' + pins.map((p) => `  ${p.entityId}${p.entity ? ' · ' + p.entity.title : ' · (missing)'}`).join('\n') : '');
+      return result(text, { scopeKey: r.scopeKey, pins, limit: r.limit });
+    } catch (err) { throw Object.assign(new Error(stateErrorText(err) || err.message), err); }
   }
   // state_set
   const delegate = !SELF.sessionId && process.env.X056_DELEGATE_ID ? { delegate: { of: process.env.X056_DELEGATE_OF || '', id: process.env.X056_DELEGATE_ID }, from: process.env.X056_RELAY_FROM || undefined } : {};

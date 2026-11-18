@@ -164,6 +164,7 @@ schemas.state_get = object({ entity: stateEntity });
 schemas.state_list = object({ rows: array({ type: 'object' }) });
 schemas.state_set = object({ entity: stateEntity, conflicts: array({ type: 'object' }) });
 schemas.state_history = object({ revisions: array({ type: 'object' }) });
+schemas.state_pin = object({ scopeKey: str, pins: array({ type: 'object' }), limit: integer });
 
 const definitions = { entry, sourceRef, source, relationship };
 // Include only definitions reachable from this action, not all memory metadata

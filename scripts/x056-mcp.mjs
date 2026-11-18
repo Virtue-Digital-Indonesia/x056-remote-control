@@ -12,15 +12,17 @@
 //   X056_URL   gateway base URL (default http://localhost:4056)
 //   X056_TOKEN bearer token (required)
 import { createInterface } from 'node:readline';
-import { SERVER_INFO, callToolResult, listTools } from './x056-mcp-tools.mjs';
+import { SERVER_INFO, callToolResult, callerHeaders, listTools } from './x056-mcp-tools.mjs';
 
 const BASE = process.env.X056_URL || 'http://localhost:4056';
 const TOKEN = process.env.X056_TOKEN || '';
+// Signed identity of the conversation (or delegate) this bridge runs in; {} when unset.
+const CALLER = callerHeaders(process.env);
 
 async function api(path, opts = {}) {
   const res = await fetch(BASE + path, {
     ...opts,
-    headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json', ...(opts.headers || {}), ...CALLER },
   });
   const body = await res.json().catch(() => null);
   // status + body ride on the error, so a tool can tell a relay checkpoint

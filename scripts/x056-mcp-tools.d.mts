@@ -17,6 +17,10 @@ export declare const TOOLS: {
  *  status_overview) only inside a Bot turn (X056_BOT=1 with a self session). */
 export declare function listTools(): typeof TOOLS;
 
+/** Signed caller identity headers for the stdio bridge (X-X056-Caller,
+ *  X-X056-Caller-Sig) from X056_CALLER_SIG + the SELF / delegate env; {} when unset. */
+export declare function callerHeaders(env?: Record<string, string | undefined>): Record<string, string>;
+
 /** Run one tool. `api` is the caller's authenticated fetch into the gateway.
  *  Returns the text payload for the MCP `content` block; throws on failure. */
 export declare function callTool(

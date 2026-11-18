@@ -1910,6 +1910,54 @@ gone; the `lg*` functions in `control-room.js` render it.
   `conversation-bubbles.cjs` already failed on main before this (chat-mode and
   menu assertions), unrelated to the table.
 
+## Shared state store (`server/state-store.ts`, 2026-11-18)
+
+Typed CURRENT state ("what is live, who owns it, what was decided"), so
+notes stop going stale. The idea came from a friend's object-oriented memory for
+GrayTern; this store takes the idea only and holds NO GrayTern records
+(owner, 2026-11-18). Design and decisions: `docs/state-store-design.md`.
+
+- **Entity** `<type>:<slug>` (types release, service, ownership, decision,
+  account), title, scope (`global` / `space:<id>` / `project:<id>`), status
+  (`active` / `retired`, never deleted), revision, owner conversation. Each
+  field: `{value, basis, evidence[], by, at, staleAfter?, writer}`. Basis
+  `observed` (needs evidence), `declared` (the owner's word), `inferred`.
+  Readers get `stale`, `unverified`, `ageMs`. Per-type schemas
+  (`STATE_SCHEMAS`): `decision` is strict and declared-only; release
+  backend/panel/pending/liveSince and the account fields are system-owned
+  (only `produce()`, never REST/MCP).
+- **Write rules** (store-enforced, one transaction): `expectedRevision`
+  (0 creates) else 409 `state_stale` with the current record; inferred never
+  replaces non-stale observed or declared, observed never replaces declared
+  unless operator/external (409 `weaker_basis` with the proof); a different
+  writer's different observed value within 10 min is a `state_conflict`
+  notice (tier normal). Unchanged value+basis writes no revision. History
+  keeps every revision with the memory-style actor string.
+- **Who is writing** (`writerFor` in `server/state.controller.ts`): the
+  trusted /mcp via pair = external (writes ON by default,
+  `allowExternalStateWrites`; agent markers 403 `agent_caller`; each write
+  -> `state_external_write` in events.jsonl); `delegate` body = delegate
+  (inferred only, only on its orchestrator's entities); caller ids = agent;
+  none = operator (panel). Declared from an agent needs `message` evidence
+  whose message the conversation journal shows was sent by a human: by
+  `messageId` or by `quote` (>= 8 chars, newest human row containing it).
+  The journal keeps 200 rows, so only recent messages verify.
+- **Storage**: gateway.sqlite migrations 8 (entities, revisions, fts5
+  `state_fts`, producer keys, settings) and 9 (pins, key last-use). Both are
+  idempotent (`IF NOT EXISTS`, a column check), because tests rewind
+  `user_version` and replay them.
+- **Producer** (`server/state-producer.ts`, started in main.ts only when
+  the deploy dir exists and `X056_STATE_PRODUCER` != off, so the dev instance
+  never writes it): `release:x056-prod` every 30 s. backend/panel = what the
+  process RUNS (VersionInfo / FrontendReleases, `system:gateway`); liveSince
+  and pending from `.deploy/status.json` / `requested` / `revision`
+  (`system:deployer`). deployer.sh never writes "building"/"waiting", so
+  pending says "requested (building or waiting for idle)".
+- **Tools** (x056 MCP, both providers): `state_get`, `state_list`,
+  `state_set`, `state_history`; the system note tells agents to read before
+  claiming and record after a deploy, swap or ownership change. Live event
+  `state_changed` via `manager.broadcastTransient` (subscribers only).
+
 ## Per-conversation worktrees (2026-11-13)
 
 Two chats on one repository (Valid Workspace BE and FE, say) shared ONE checkout

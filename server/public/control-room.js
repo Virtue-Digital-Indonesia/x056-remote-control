@@ -366,7 +366,7 @@ window.createControlRoom = function (engine) {
     if(next==='accounts') { renderAccountsPage(); renderProjectCosts(); loadProjectCosts(); loadAnalytics(); engine.pollAccounts(); }
     else if(next==='automations') { $('cronBtn').click(); loadAutomationAutopilots(); }
     else if(next==='artifacts'){loadArtifacts();}
-    else if(next==='memory'){const pid=$('memoryProject').value;$('memoryProject').innerHTML=memoryOptions(pid);memoryConversations();loadMemory();}
+    else if(next==='memory'){const pid=$('memoryProject').value;$('memoryProject').innerHTML=memoryOptions(pid);memoryConversations();if(!stateUI?.route())loadMemory();}
     else if(next==='planner'){$('plannerProject').innerHTML=workspaceProjectOptions();loadPlanner();}
     else refresh();
     pageFor(next).scrollTop=sectionScroll[next];
@@ -756,6 +756,7 @@ window.createControlRoom = function (engine) {
   async function json(url, body) { const res = await engine.api(url, body === undefined ? undefined : { method:'POST', body:JSON.stringify(body) }); const data = await res.json(); if (!res.ok) throw new Error(data.message || 'Request failed'); return data; }
   function event(kind, data) {
     document.dispatchEvent(new CustomEvent('x056:event',{detail:{kind,data}}));
+    if(kind==='state_changed'||kind==='state_conflict'){stateUI?.changed(data);if(kind==='state_changed')return;}
     if(kind==='memory_warning'&&data.projectId===engine.state().projectId&&data.sessionId===engine.state().sessionId)toast(data.message);
     if(section==='memory'&&['memory_context','session_done'].includes(kind)&&!memorySelection.size)loadMemory();
     if(kind==='assistant_text'&&data.projectId&&data.sessionId)messageActivity.set(data.projectId+'::'+data.sessionId,Date.parse(data.ts)||Date.now());
@@ -1916,6 +1917,7 @@ window.createControlRoom = function (engine) {
     return new URLSearchParams(Object.entries(q).filter(([, v]) => v !== ''));
   }
   async function loadMemory() {
+    if ($('crMemory').classList.contains('state-mode')) return;
     const serial = ++memoryRequest;
     document.querySelectorAll('[data-memory-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.memoryTab===memoryTab||(memoryTab==='shared'&&b.dataset.memoryTab==='knowledge')));
     $('memorySharedChip').setAttribute('aria-pressed',String(memoryTab==='shared'));$('memorySharedChip').hidden=!['knowledge','shared'].includes(memoryTab);
@@ -2137,6 +2139,496 @@ window.createControlRoom = function (engine) {
       { label: 'Import memory export', icon: 'up', run: importMemoryPackage },
       { label: 'Refresh', icon: 'refresh', run: loadMemory },
     ]);
+  // Shared state store, phase 2 (docs/state-store-design.md section 7): the State tab
+  // beside Memory, Inbox and Sources. Deep link: /memory?tab=state (&id=<record id>).
+  // Rows are kept as nodes across refreshes, so an open record and a half-typed edit
+  // survive a live state_changed refresh.
+  var stateUI = (() => {
+    const TYPES = [['', 'All'], ['release', 'Releases'], ['service', 'Services'], ['ownership', 'Ownership'], ['decision', 'Decisions'], ['account', 'Accounts']];
+    const TYPE_NAME = Object.fromEntries(TYPES.slice(1));
+    const TYPE_ONE = { release: 'Release', service: 'Service', ownership: 'Ownership', decision: 'Decision', account: 'Account' };
+    // A mirror of STATE_SCHEMAS (server/state-store.ts), only for what the panel offers.
+    // The server stays the judge: anything it refuses comes back with its own message.
+    const SCHEMA = {
+      release: { fields: { backend: { sys: 1 }, panel: { sys: 1 }, pending: { sys: 1 }, liveSince: { sys: 1 }, verifiedAt: {}, verifiedBy: {}, rollback: {} } },
+      service: { fields: { host: {}, image: {}, url: {}, health: { noDeclare: 1 } } },
+      ownership: { fields: { ownerConversation: {}, since: {}, handoffNote: {} } },
+      decision: { strict: 1, fields: { statement: {}, decidedBy: {}, decidedAt: {}, supersedes: {} } },
+      account: { fields: { signedIn: { sys: 1, type: 'boolean' }, loginExpiresAt: { sys: 1 }, state: { sys: 1 }, plan: { sys: 1 } } },
+    };
+    const BASIS_TIP = { observed: 'Observed: seen directly, with evidence', declared: 'Declared: the owner said so', inferred: 'Inferred: reasoned, not seen' };
+    const FIELD_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
+    const schemaOf = (type, name) => SCHEMA[type]?.fields[name];
+    const sysField = (type, name) => !!schemaOf(type, name)?.sys;
+    const editable = (type, name) => !sysField(type, name) && !schemaOf(type, name)?.noDeclare && (!SCHEMA[type]?.strict || !!schemaOf(type, name));
+    const declarable = type => Object.keys(SCHEMA[type]?.fields || {}).filter(n => editable(type, n));
+    const enc = encodeURIComponent;
+    const rows = new Map(); // id -> <article>, reused across refreshes
+    let typeFilter = '', showRetired = false, timer, serial = 0, missed = false, lastSig = '', changedIds = new Set(), settingsLoaded = false, wantOpen = '';
+
+    async function call(path, body) {
+      const r = await engine.api('/api/state/' + path, body === undefined ? undefined : { method: 'POST', body: JSON.stringify(body) });
+      let data = null; try { data = await r.json(); } catch {}
+      if (!r.ok) { const e = new Error(data?.message ? String(data.message) : requestFailureText(r.status)); e.status = r.status; e.body = data || {}; throw e; }
+      return data;
+    }
+    // A Nest 404 for a route that does not exist yet has no `error` code of ours.
+    const routeMissing = e => e?.status === 404 && !['not_found'].includes(e.body?.error);
+
+    const val = v => v === null || v === undefined || v === '' ? '<span class="st-none">none</span>' : esc(typeof v === 'string' ? v : JSON.stringify(v));
+    const age = ms => { const m = Math.max(0, ms) / 60000; if (m < 1) return 'just now'; if (m < 60) return Math.floor(m) + ' min ago'; const h = m / 60; if (h < 48) return Math.floor(h) + ' h ago'; return Math.floor(h / 24) + ' d ago'; };
+    const since = iso => { const t = Date.parse(iso); return Number.isFinite(t) ? age(Date.now() - t) : ''; };
+    const when = iso => { const t = Date.parse(iso); return Number.isFinite(t) ? new Date(t).toLocaleString() : ''; };
+    const timeTag = (iso, text = since(iso)) => iso ? `<time datetime="${esc(iso)}" title="${esc(when(iso))}">${esc(text)}</time>` : '';
+    const badge = b => `<span class="st-basis st-${esc(b)}" title="${esc(BASIS_TIP[b] || b)}">${esc(b)}</span>`;
+    const staleMark = (title = '') => `<span class="st-stale"${title ? ` title="${esc(title)}"` : ''}>stale</span>`;
+    const spaces = () => memorySpaces().filter(p => !p.archivedAt);
+    function scopeLabel(s) {
+      if (!s || s === 'global') return 'Global';
+      const i = s.indexOf(':'), kind = s.slice(0, i), id = s.slice(i + 1);
+      if (kind === 'space') return 'Project · ' + (spaces().find(p => p.id === id)?.name || id);
+      if (kind === 'project') return 'Work · ' + (engine.state().projects.find(p => p.id === id)?.name || id);
+      return s;
+    }
+    const scopeChoices = () => [...spaces().map(p => ['space:' + p.id, 'Project · ' + p.name]), ...engine.state().projects.map(p => ['project:' + p.id, 'Work · ' + p.name])];
+    const conversationTitle = (pid, sid) => engine.state().projects.find(p => p.id === pid)?.conversations?.find(c => c.sessionId === sid)?.title || '';
+    const conversationLink = (pid, sid, text) => `<a href="/work/${enc(pid)}/${enc(sid)}" data-workspace-link>${esc(text || conversationTitle(pid, sid) || 'Open the conversation')}</a>`;
+    // Actor strings end with " · <reason>"; the reason is shown on its own line.
+    const actorWho = (actor, reason) => { const a = String(actor || ''); return reason && a.endsWith(' · ' + reason) ? a.slice(0, -(reason.length + 3)) : a; };
+
+    workspace.querySelector('#crMemory .memory-tabs').insertAdjacentHTML('beforeend', '<button id="memoryStateTab" data-state-tab>State</button>');
+    $('crMemory').insertAdjacentHTML('beforeend', `<div id="stateView" class="st-view" hidden>
+      <div class="st-toolbar">
+        <label class="cr-search st-search">${ic('search')}<input id="stateSearch" type="search" placeholder="Search records, ids and values" aria-label="Search state"></label>
+        <div class="st-chips" role="group" aria-label="Record type">${TYPES.map(([t, l]) => `<button type="button" class="st-chip" data-state-type="${t}" aria-pressed="${t === '' ? 'true' : 'false'}">${l}</button>`).join('')}</div>
+        <div class="st-toolbar-end"><label class="workspace-check st-retired-toggle"><input type="checkbox" id="stateRetired">Show retired</label><button id="stateNew" class="cr-primary" type="button">${ic('plus')} New record</button></div>
+      </div>
+      <p id="stateNote" class="st-note" role="status"></p>
+      <div id="stateList" aria-live="polite"></div>
+      <details id="stateSettings" class="st-settings"><summary>${ic('gear')}<span>State settings</span><small>External writes and producer keys</small></summary>
+        <div class="st-settings-body">
+          <label class="st-switch"><input type="checkbox" role="switch" id="stateExternal"><span><strong>External clients may write state</strong><small>Your own tools on the HTTP /mcp endpoint can create and correct records, logged with the client's name.</small></span></label>
+          <p class="st-err" role="alert" id="stateExternalError"></p>
+          <div class="st-keys-head"><div><h3>Producer keys</h3><p>A key lets another system, such as a deploy script or a health check, write observed values to the record ids it is scoped to, and nothing else.</p></div><button id="stateKeyNew" class="cr-secondary" type="button">${ic('key')} Create key</button></div>
+          <div id="stateKeyList"></div>
+        </div>
+      </details>
+    </div>`);
+
+    const memory = () => $('crMemory');
+    const on = () => memory().classList.contains('state-mode');
+    const visible = () => on() && !memory().hidden && memory().isConnected && !document.hidden;
+    function setUrl(state) {
+      const u = new URL(location.href);
+      if (state) u.searchParams.set('tab', 'state'); else { u.searchParams.delete('tab'); u.searchParams.delete('id'); }
+      if (u.href !== location.href) history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+    }
+    function enter(updateUrl = true) {
+      memory().classList.add('state-mode'); $('stateView').hidden = false;
+      document.querySelectorAll('[data-memory-tab]').forEach(b => b.classList.remove('selected'));
+      $('memoryStateTab').classList.add('selected'); $('memoryStateTab').setAttribute('aria-current', 'true');
+      if (updateUrl) setUrl(true);
+      load();
+    }
+    function leave(updateUrl = true) {
+      if (!on()) return;
+      memory().classList.remove('state-mode'); $('stateView').hidden = true;
+      $('memoryStateTab').classList.remove('selected'); $('memoryStateTab').removeAttribute('aria-current');
+      if (updateUrl) setUrl(false);
+    }
+    // Called by showSection('memory'): the URL decides which tab shows.
+    function route() {
+      const q = new URLSearchParams(location.search);
+      if (q.get('tab') === 'state') { wantOpen = q.get('id') || ''; enter(false); return true; }
+      leave(false); return false;
+    }
+    $('memoryStateTab').onclick = () => enter();
+    document.querySelectorAll('[data-memory-tab]').forEach(b => b.addEventListener('click', () => leave()));
+    $('stateNew').onclick = () => newRecord();
+    $('stateRetired').onchange = e => { showRetired = e.target.checked; load(); };
+    $('stateSearch').oninput = () => { clearTimeout(timer); timer = setTimeout(load, 220); };
+    $('stateView').querySelectorAll('[data-state-type]').forEach(b => b.onclick = () => {
+      typeFilter = b.dataset.stateType;
+      $('stateView').querySelectorAll('[data-state-type]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+      load();
+    });
+
+    async function load() {
+      const my = ++serial; missed = false;
+      const q = new URLSearchParams({ status: showRetired ? 'all' : 'active', limit: '200' });
+      if (typeFilter) q.set('type', typeFilter);
+      const query = $('stateSearch').value.trim(); if (query) q.set('query', query);
+      $('stateList').setAttribute('aria-busy', 'true');
+      try {
+        const data = await call('list?' + q);
+        if (my !== serial) return;
+        $('stateNote').textContent = '';
+        render(data.rows || [], !!(query || typeFilter));
+        if (wantOpen) { const a = rows.get(wantOpen); wantOpen = ''; if (a) { expand(a, true); a.scrollIntoView({ block: 'start' }); } }
+      } catch (e) {
+        if (my !== serial) return;
+        $('stateNote').textContent = routeMissing(e) ? 'The state store is not available on this gateway.' : 'Could not load state. ' + e.message;
+      } finally { if (my === serial) $('stateList').removeAttribute('aria-busy'); }
+    }
+    function emptyHtml(filtered) {
+      return filtered
+        ? `<div class="memory-empty st-empty">${ic('search')}<h3>No records match</h3><p>Try another type or search.</p></div>`
+        : `<div class="memory-empty st-empty">${ic('layout')}<h3>No state recorded yet</h3><p>State is the shared, current facts your conversations rely on (what is deployed, what is healthy, who owns what, what was decided), each marked with how it is known.</p></div>`;
+    }
+    function rowHtml(r) {
+      const keys = Object.entries(r.key || {}).slice(0, 4).map(([n, f]) => `<span class="st-kv${f.stale ? ' is-stale' : ''}"><span class="st-k">${esc(n)}</span><span class="st-v">${val(f.value)}</span>${badge(f.basis)}</span>`).join('');
+      return `<span class="st-row-title"><strong>${esc(r.title)}</strong><code class="st-id">${esc(r.id)}</code></span>`
+        + `<span class="st-keys">${keys || '<span class="st-none">No fields yet</span>'}</span>`
+        + `<span class="st-row-end">${r.staleFields?.length ? staleMark('Stale: ' + r.staleFields.join(', ')) : ''}${r.status === 'retired' ? '<span class="st-retired">retired</span>' : ''}${timeTag(r.updatedAt)}<span class="st-chev">${ic('chevron')}</span></span>`;
+    }
+    let rowSeq = 0;
+    function makeRow(r) {
+      const a = document.createElement('article'), n = ++rowSeq;
+      a.className = 'st-item'; a.dataset.stateId = r.id;
+      a.innerHTML = `<button type="button" class="st-row" aria-expanded="false" aria-controls="stDetail${n}"></button><div class="st-detail" id="stDetail${n}" role="region" aria-label="${esc(r.title)}" hidden></div>`;
+      a.querySelector('.st-row').onclick = () => a.querySelector('.st-row').getAttribute('aria-expanded') === 'true' ? collapse(a) : expand(a);
+      return a;
+    }
+    function updateRow(a, r) {
+      const html = rowHtml(r), b = a.querySelector('.st-row');
+      if (b.dataset.html !== html) { b.innerHTML = html; b.dataset.html = html; }
+      a.classList.toggle('is-retired', r.status === 'retired'); a.classList.toggle('is-stale', !!r.staleFields?.length);
+      a.querySelector('.st-detail').setAttribute('aria-label', r.title);
+    }
+    function render(list, filtered) {
+      const host = $('stateList');
+      const groups = TYPES.slice(1).map(([t]) => [t, list.filter(r => r.type === t)]).filter(([, l]) => l.length);
+      const keep = new Set(list.map(r => r.id));
+      for (const id of [...rows.keys()]) if (!keep.has(id)) rows.delete(id);
+      for (const r of list) { let a = rows.get(r.id); if (!a) { a = makeRow(r); rows.set(r.id, a); } updateRow(a, r); }
+      const sig = groups.map(([t, l]) => t + ':' + l.map(r => r.id).join(',')).join('|') || 'empty:' + filtered;
+      if (sig === lastSig) { groups.forEach(([t, l]) => { const c = host.querySelector(`[data-state-group="${t}"] .st-count`); if (c) c.textContent = l.length; }); return; }
+      lastSig = sig;
+      if (!groups.length) { host.innerHTML = emptyHtml(filtered); return; }
+      host.replaceChildren(...groups.map(([t, l]) => {
+        const s = document.createElement('section'); s.className = 'st-group'; s.dataset.stateGroup = t;
+        s.setAttribute('aria-label', TYPE_NAME[t]);
+        s.innerHTML = `<h2>${esc(TYPE_NAME[t])}<span class="st-count">${l.length}</span></h2>`;
+        const box = document.createElement('div'); box.className = 'st-rows'; box.append(...l.map(r => rows.get(r.id))); s.append(box);
+        return s;
+      }));
+    }
+
+    // ---- detail ------------------------------------------------------------
+    function collapse(a) { a.querySelector('.st-row').setAttribute('aria-expanded', 'false'); a.classList.remove('open'); a.querySelector('.st-detail').hidden = true; }
+    async function expand(a, quiet = false) {
+      a.querySelector('.st-row').setAttribute('aria-expanded', 'true'); a.classList.add('open');
+      const d = a.querySelector('.st-detail'); d.hidden = false;
+      if (!a._detail) d.innerHTML = '<p class="st-muted st-loading">Loading…</p>';
+      else if (!quiet) window.rcMotion?.fade?.(d);
+      await refreshDetail(a);
+    }
+    async function fetchDetail(id) {
+      const [g, h, p] = await Promise.allSettled([call('get?id=' + enc(id)), call('history?id=' + enc(id) + '&limit=30'), call('pins?entityId=' + enc(id))]);
+      if (g.status === 'rejected') throw g.reason;
+      return {
+        entity: g.value.entity,
+        history: h.status === 'fulfilled' ? h.value.revisions || [] : null,
+        pins: p.status === 'fulfilled' ? p.value.pins || [] : null,
+        pinsMissing: p.status === 'rejected' && routeMissing(p.reason),
+      };
+    }
+    async function refreshDetail(a, keep) {
+      try { a._detail = await fetchDetail(a.dataset.stateId); renderDetail(a, keep); }
+      catch (e) { a.querySelector('.st-detail').innerHTML = `<p class="st-err">${esc(e.status === 404 ? 'This record no longer exists.' : 'Could not load this record. ' + e.message)}</p>`; }
+    }
+    function evidenceItem(e) {
+      let body;
+      switch (e.kind) {
+        case 'url': body = /^https?:\/\//i.test(e.ref || '') ? `<a href="${esc(e.ref)}" target="_blank" rel="noopener noreferrer">${esc(e.ref)}</a>` : `<code>${esc(e.ref || '')}</code>`; break;
+        case 'message': body = (e.projectId && e.sessionId ? conversationLink(e.projectId, e.sessionId) : '<span>The owner\'s message</span>') + (e.quote ? `<blockquote>${esc(e.quote)}</blockquote>` : ''); break;
+        case 'mcp': body = `<code>${esc((e.server || '?') + '.' + (e.tool || '?'))}</code><span class="st-evnote">${e.transcriptChecked ? 'call seen in transcript' : 'external, not verified by x056'}</span>`; break;
+        case 'command': body = `<code>${esc(e.ref || '')}</code>${e.exitCode != null ? `<span class="st-evnote">exit ${esc(e.exitCode)}</span>` : ''}`; break;
+        default: body = `<code>${esc(e.ref || '')}</code>${e.hash ? `<span class="st-evnote" title="${esc(e.hash)}">${esc(String(e.hash).slice(0, 19))}</span>` : ''}`;
+      }
+      const checked = e.verified ? `<span class="st-evok" title="Checked by x056">${ic('check')}checked</span>` : '';
+      return `<li data-evidence="${esc(e.kind)}"><span class="st-evk">${esc(e.kind)}</span><span class="st-evb">${body}</span>${checked}${e.at ? timeTag(e.at) : ''}</li>`;
+    }
+    function fieldHtml(type, name, f) {
+      const sys = sysField(type, name);
+      return `<div class="st-field${f.stale ? ' is-stale' : ''}" data-field="${esc(name)}">
+        <div class="st-fhead"><span class="st-fname">${sys ? `<span class="st-lock" title="Set only by the gateway's own producers" role="img" aria-label="System-owned">${ic('lock')}</span>` : ''}${esc(name)}</span>${badge(f.basis)}${f.stale ? staleMark() : ''}${f.unverified ? '<span class="st-unverified" title="Some evidence is not verified by x056">unverified</span>' : ''}</div>
+        <div class="st-fval">${val(f.value)}</div>
+        <div class="st-fmeta"><span title="${esc(f.by)}">by ${esc(String(f.by || '').slice(0, 90))}</span><span>written ${timeTag(f.at)}</span>${f.staleAfter ? `<span>${f.stale ? 'stale since' : 'stale after'} ${timeTag(f.staleAfter, when(f.staleAfter))}</span>` : ''}</div>
+        ${f.evidence?.length ? `<ul class="st-ev" aria-label="Evidence for ${esc(name)}">${f.evidence.map(evidenceItem).join('')}</ul>` : ''}
+      </div>`;
+    }
+    const changeValue = x => x == null ? '<span class="st-none">none</span>' : typeof x === 'object' && 'value' in x ? val(x.value) + badge(x.basis) : val(x);
+    function changesHtml(c) {
+      const out = [];
+      for (const [k, v] of Object.entries(c || {})) {
+        if (k === '_meta' && v && typeof v === 'object' && !('before' in v)) for (const [m, x] of Object.entries(v)) out.push([m, x]);
+        else out.push([k, v]);
+      }
+      return out.map(([k, v]) => `<li><span class="st-k">${esc(k)}</span><span class="st-before">${changeValue(v?.before)}</span><span class="st-arrow" aria-label="changed to">→</span><span class="st-after">${changeValue(v?.after)}</span></li>`).join('');
+    }
+    function historyHtml(h) {
+      if (h === null) return '<p class="st-muted">History is not available.</p>';
+      if (!h.length) return '<p class="st-muted">No revisions yet.</p>';
+      const SHOWN = 6, sorted = [...h].sort((x, y) => y.revision - x.revision);
+      return `<ol class="st-hist">${sorted.map((r, i) => `<li data-revision="${r.revision}"${i >= SHOWN ? ' hidden' : ''}><div class="st-hhead"><strong>Revision ${r.revision}</strong>${timeTag(r.at)}</div><div class="st-hactor" title="${esc(r.actor)}">${esc(actorWho(r.actor, r.reason))}</div>${r.reason ? `<p class="st-hreason">${esc(r.reason)}</p>` : ''}<ul class="st-hchanges">${changesHtml(r.changes)}</ul></li>`).join('')}</ol>${sorted.length > SHOWN ? `<button type="button" class="cr-secondary st-small st-more" data-history-more>Show ${sorted.length - SHOWN} older revision${sorted.length - SHOWN === 1 ? '' : 's'}</button>` : ''}`;
+    }
+    function pinsHtml(d) {
+      if (d.pinsMissing) return '<p class="st-muted" data-pins-missing>Pins are not available on this gateway yet.</p>';
+      if (d.pins === null) return '<p class="st-muted">Could not load pins.</p>';
+      const list = d.pins.map(p => `<li><span>${esc(scopeLabel(p.scopeKey))}</span><button type="button" class="cr-secondary st-small" data-unpin="${esc(p.scopeKey)}" aria-label="Remove pin from ${esc(scopeLabel(p.scopeKey))}">Remove</button></li>`).join('');
+      const opts = scopeChoices().filter(([k]) => !d.pins.some(p => p.scopeKey === k)).map(([k, l]) => `<option value="${esc(k)}">${esc(l)}</option>`).join('');
+      return `<ul class="st-pinlist">${list || '<li class="st-muted">Not pinned. A pin adds this record to every turn in that project.</li>'}</ul>`
+        + (opts ? `<div class="st-pinadd"><select aria-label="Pin in">${opts}</select><button type="button" class="cr-secondary" data-pin-add>${ic('pin')} Pin</button></div>` : '')
+        + '<p class="st-err" role="alert" data-pin-error></p>';
+    }
+    function editHtml(e) {
+      const names = [...new Set([...Object.keys(e.fields).filter(n => editable(e.type, n)), ...declarable(e.type)])];
+      const strict = !!SCHEMA[e.type]?.strict, retired = e.status === 'retired';
+      return `<form class="workspace-form st-form" novalidate>
+        <div class="st-fgrid">
+          <label>Field<select name="field">${names.map(n => `<option value="${esc(n)}">${esc(n)}${e.fields[n] ? '' : ' (new)'}</option>`).join('')}${strict ? '' : '<option value="__new">New field…</option>'}</select></label>
+          <label data-newname hidden>Field name<input name="newName" maxlength="40" autocomplete="off" placeholder="region"></label>
+          <label class="st-wide">Value<input name="value" maxlength="2000" autocomplete="off"></label>
+          <label class="st-wide">Reason<input name="reason" maxlength="200" autocomplete="off" placeholder="Why this is right (kept in history)"></label>
+        </div>
+        <p class="st-hint">Saved as ${badge('declared')}, your word, checked against revision ${e.revision}. Locked fields are written only by the gateway.</p>
+        <p class="st-err" role="alert" data-edit-error></p>
+        <footer><button type="button" class="cr-secondary" data-set-status="${retired ? 'active' : 'retired'}">${retired ? 'Restore record' : 'Retire record'}</button><button class="cr-primary" data-save>Save as declared</button></footer>
+      </form>`;
+    }
+    function renderDetail(a, keep) {
+      const d = a._detail, e = d.entity, host = a.querySelector('.st-detail');
+      const fields = Object.entries(e.fields || {});
+      const owner = e.owner ? `<span>Created by ${conversationLink(e.owner.projectId, e.owner.sessionId)}</span>` : '';
+      host.innerHTML = `<div class="st-dmeta"><span>Revision <strong data-revision>${e.revision}</strong></span><span>${esc(scopeLabel(e.scope))}</span><span class="st-status-${esc(e.status)}">${esc(e.status === 'retired' ? 'Retired' : 'Active')}</span><span>Updated ${timeTag(e.updatedAt)}</span>${owner}</div>
+        <p class="st-changed" data-changed hidden></p>
+        <div class="st-fields">${fields.map(([n, f]) => fieldHtml(e.type, n, f)).join('') || '<p class="st-muted">No fields yet.</p>'}</div>
+        <div class="st-dcols"><section class="st-sec st-history"><h3>History</h3>${historyHtml(d.history)}</section><section class="st-sec st-pins"><h3>Pinned in</h3><div data-pins>${pinsHtml(d)}</div></section></div>
+        <section class="st-sec st-edit"><h3>Edit as owner</h3>${editHtml(e)}</section>`;
+      wireDetail(a, keep);
+    }
+    function parseValue(e, name, raw) {
+      const kind = schemaOf(e.type, name)?.type || (e.fields[name] ? typeof e.fields[name].value : 'string');
+      const s = raw.trim();
+      if (kind === 'boolean') { if (s === 'true') return true; if (s === 'false') return false; throw new Error(name + ' takes true or false.'); }
+      if (kind === 'number') { const n = Number(s); if (s === '' || !Number.isFinite(n)) throw new Error(name + ' takes a number.'); return n; }
+      if (s === '' && (kind === 'string|null' || e.fields[name]?.value === null)) return null;
+      return raw;
+    }
+    function wireDetail(a, keep) {
+      const e = a._detail.entity, host = a.querySelector('.st-detail'), form = host.querySelector('.st-form'), el = form.elements;
+      const err = form.querySelector('[data-edit-error]');
+      const fill = () => {
+        const isNew = el.field.value === '__new';
+        form.querySelector('[data-newname]').hidden = !isNew;
+        const cur = e.fields[el.field.value];
+        el.value.value = cur && cur.value !== null && cur.value !== undefined ? (typeof cur.value === 'string' ? cur.value : JSON.stringify(cur.value)) : '';
+      };
+      el.field.onchange = () => { fill(); if (el.field.value === '__new') el.newName.focus(); };
+      fill();
+      a._dirty = false;
+      if (keep) { if ([...el.field.options].some(o => o.value === keep.field)) el.field.value = keep.field; el.newName.value = keep.newName || ''; el.value.value = keep.value ?? ''; el.reason.value = keep.reason || ''; form.querySelector('[data-newname]').hidden = el.field.value !== '__new'; a._dirty = true; }
+      form.addEventListener('input', () => { a._dirty = true; });
+      const send = async (button, body, done) => {
+        err.textContent = '';
+        button.disabled = true; button.setAttribute('aria-busy', 'true');
+        try {
+          const res = await call('set', body);
+          a._detail.entity = res.entity;
+          await refreshDetail(a);
+          load();
+          toast(done + ' Revision ' + res.entity.revision + '.');
+          if (res.conflicts?.length) toast('Saved, and noted a conflict on ' + res.conflicts.map(c => c.field).join(', ') + '.');
+        } catch (x) {
+          if (x.status === 409 && x.body?.current) {
+            const saved = { field: el.field.value, newName: el.newName.value, value: el.value.value, reason: el.reason.value }, cur = x.body.current;
+            a._detail.entity = cur; renderDetail(a, saved);
+            const f = cur.fields?.[x.body.field || saved.field];
+            const note = a.querySelector('[data-edit-error]');
+            note.innerHTML = `${esc(x.message)}<span class="st-current">Current value${f ? `: <strong>${val(f.value)}</strong>${badge(f.basis)}` : ': none'} at revision ${cur.revision}. Save again to write over it.</span>`;
+            note.closest('.st-sec')?.scrollIntoView({ block: 'nearest' });
+            return;
+          }
+          err.textContent = x.message;
+        } finally { if (button.isConnected) { button.disabled = false; button.removeAttribute('aria-busy'); } }
+      };
+      form.onsubmit = ev => {
+        ev.preventDefault();
+        const name = el.field.value === '__new' ? el.newName.value.trim() : el.field.value, reason = el.reason.value.trim();
+        if (!FIELD_RE.test(name)) { err.textContent = 'Field name: a letter, then letters, digits or _ (up to 40).'; (el.field.value === '__new' ? el.newName : el.field).focus(); return; }
+        if (sysField(e.type, name)) { err.textContent = name + ' is set only by the gateway.'; return; }
+        if (!reason) { err.textContent = 'Write a reason. It is kept in the history.'; el.reason.focus(); return; }
+        let value; try { value = parseValue(e, name, el.value.value); } catch (x) { err.textContent = x.message; el.value.focus(); return; }
+        send(form.querySelector('[data-save]'), { id: e.id, expectedRevision: e.revision, fields: { [name]: { value, basis: 'declared' } }, reason }, 'Saved.');
+      };
+      form.querySelector('[data-set-status]').onclick = ev => {
+        const status = ev.currentTarget.dataset.setStatus, reason = el.reason.value.trim();
+        if (!reason) { err.textContent = (status === 'retired' ? 'Retiring' : 'Restoring') + ' needs a reason. Write it in Reason.'; el.reason.focus(); return; }
+        send(ev.currentTarget, { id: e.id, expectedRevision: e.revision, status, fields: {}, reason }, status === 'retired' ? 'Retired.' : 'Restored.');
+      };
+      const more = host.querySelector('[data-history-more]');
+      if (more) more.onclick = () => { host.querySelectorAll('.st-hist>li[hidden]').forEach(li => { li.hidden = false; }); more.remove(); };
+      wirePins(a);
+    }
+    function wirePins(a) {
+      const e = a._detail.entity, box = a.querySelector('[data-pins]');
+      const pin = async (scope, pinned, button) => {
+        const out = box.querySelector('[data-pin-error]'); if (out) out.textContent = '';
+        button.disabled = true;
+        try {
+          await call('pins', { scope, entityId: e.id, pinned });
+          a._detail.pins = (await call('pins?entityId=' + enc(e.id))).pins || [];
+          box.innerHTML = pinsHtml(a._detail); wirePins(a);
+          toast(pinned ? 'Pinned in ' + scopeLabel(scope) + '.' : 'Pin removed.');
+        } catch (x) { if (button.isConnected) button.disabled = false; const o = box.querySelector('[data-pin-error]'); if (o) o.textContent = x.message; }
+      };
+      box.querySelectorAll('[data-unpin]').forEach(b => b.onclick = () => pin(b.dataset.unpin, false, b));
+      const add = box.querySelector('[data-pin-add]');
+      if (add) add.onclick = () => pin(box.querySelector('select').value, true, add);
+    }
+
+    // ---- live --------------------------------------------------------------
+    function changed(data) {
+      if (data?.id) changedIds.add(data.id);
+      if (!visible()) { missed = true; return; }
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const ids = changedIds; changedIds = new Set();
+        load();
+        for (const id of ids) {
+          const a = rows.get(id);
+          if (!a || a.querySelector('.st-row').getAttribute('aria-expanded') !== 'true' || !a._detail) continue;
+          if (data?.revision && a._detail.entity.revision >= data.revision && ids.size === 1) continue;
+          if (a._dirty || a.contains(document.activeElement) && document.activeElement.matches('input,select,textarea')) {
+            const note = a.querySelector('[data-changed]');
+            if (note) { note.hidden = false; note.innerHTML = 'This record changed while you were editing. Saving will be checked against the revision you see. <button type="button" class="cr-secondary st-small">Reload record</button>'; note.querySelector('button').onclick = () => refreshDetail(a); }
+          } else refreshDetail(a);
+        }
+      }, 400);
+    }
+    document.addEventListener('visibilitychange', () => { if (missed && visible()) { missed = false; changed({}); } });
+
+    // ---- new record --------------------------------------------------------
+    function newRecord() {
+      const start = typeFilter || 'service';
+      const scopes = [['global', 'Global (everywhere)'], ...scopeChoices()].map(([k, l]) => `<option value="${esc(k)}">${esc(l)}</option>`).join('');
+      const d = workspaceDialog('New state record', `<form class="workspace-form st-new" novalidate>
+        <div class="memory-form-grid"><label>Type<select name="type">${TYPES.slice(1).map(([t]) => `<option value="${t}" ${t === start ? 'selected' : ''}>${TYPE_ONE[t]}</option>`).join('')}</select></label><label>Slug<input name="slug" required maxlength="80" autocomplete="off" placeholder="graytern-backend" spellcheck="false"></label></div>
+        <p class="st-hint" data-id-preview></p>
+        <label>Title<input name="title" required maxlength="120" autocomplete="off" placeholder="GrayTern backend"></label>
+        <label>Scope<select name="scope">${scopes}</select></label>
+        <div class="memory-form-grid"><label>First field<input name="field" required maxlength="40" autocomplete="off" list="stateNewFields" spellcheck="false"></label><label>Value<input name="value" required maxlength="2000" autocomplete="off"></label></div>
+        <datalist id="stateNewFields"></datalist>
+        <label>Reason<input name="reason" required maxlength="200" autocomplete="off" placeholder="Why this record exists"></label>
+        <p class="st-hint">Written as ${badge('declared')}, your word. Agents and producers add observed and inferred values later.</p>
+        <p class="st-err" role="alert"></p>
+        <footer><button type="button" class="cr-secondary" data-cancel>Cancel</button><button class="cr-primary">Create record</button></footer>
+      </form>`);
+      d.classList.add('st-new-dialog');
+      const f = d.querySelector('form'), el = f.elements, out = f.querySelector('[role=alert]');
+      const sync = () => {
+        const t = el.type.value, names = declarable(t), strict = !!SCHEMA[t]?.strict;
+        d.querySelector('#stateNewFields').innerHTML = names.map(n => `<option value="${esc(n)}">`).join('');
+        if (t === 'decision') { el.field.value = 'statement'; el.field.readOnly = true; el.value.placeholder = 'What was decided'; }
+        else { el.field.readOnly = false; if (!el.field.value || el.field.value === 'statement' && !names.includes('statement')) el.field.value = names[0] || ''; el.value.placeholder = ''; }
+        el.field.setAttribute('aria-description', strict ? 'Decisions start with their statement.' : 'Suggestions are the fields this type knows; any name works.');
+        f.querySelector('[data-id-preview]').innerHTML = 'Record id <code>' + esc(t + ':' + (el.slug.value.trim() || '<slug>')) + '</code>';
+      };
+      el.type.onchange = () => { if (!el.field.readOnly) el.field.value = ''; sync(); };
+      el.slug.oninput = sync; sync();
+      f.querySelector('[data-cancel]').onclick = () => d.close();
+      f.onsubmit = async ev => {
+        ev.preventDefault(); out.textContent = '';
+        const t = el.type.value, slug = el.slug.value.trim(), name = el.field.value.trim(), reason = el.reason.value.trim(), title = el.title.value.trim();
+        if (!/^[a-z0-9][a-z0-9._-]{0,79}$/.test(slug)) { out.textContent = 'Slug: lowercase letters, digits, dot, dash or underscore, starting with a letter or digit.'; el.slug.focus(); return; }
+        if (!title) { out.textContent = 'A title is required.'; el.title.focus(); return; }
+        if (!FIELD_RE.test(name)) { out.textContent = 'Field name: a letter, then letters, digits or _ (up to 40).'; el.field.focus(); return; }
+        if (sysField(t, name)) { out.textContent = name + ' is set only by the gateway.'; el.field.focus(); return; }
+        if (!el.value.value.trim()) { out.textContent = t === 'decision' ? 'A decision needs its statement.' : 'A value is required.'; el.value.focus(); return; }
+        if (!reason) { out.textContent = 'Write a reason. It is kept in the history.'; el.reason.focus(); return; }
+        const button = f.querySelector('.cr-primary'); button.disabled = true;
+        try {
+          const id = t + ':' + slug;
+          await call('set', { id, expectedRevision: 0, title, scope: el.scope.value, fields: { [name]: { value: el.value.value, basis: 'declared' } }, reason });
+          d.close(); toast('Record created.');
+          if (typeFilter && typeFilter !== t) $('stateView').querySelector('[data-state-type=""]').click();
+          wantOpen = id; await load();
+        } catch (x) { out.textContent = x.message; button.disabled = false; }
+      };
+      el.slug.focus();
+    }
+
+    // ---- settings + producer keys -------------------------------------------
+    $('stateSettings').addEventListener('toggle', () => { if ($('stateSettings').open && !settingsLoaded) { settingsLoaded = true; loadSettings(); } });
+    async function loadSettings() {
+      const sw = $('stateExternal'), out = $('stateExternalError');
+      sw.disabled = true; out.textContent = '';
+      try { const s = await call('settings'); sw.checked = !!s.allowExternalStateWrites; sw.disabled = false; sw.dataset.loaded = '1'; }
+      catch (e) { out.textContent = 'Could not read the setting. ' + e.message; }
+      loadKeys();
+    }
+    $('stateExternal').onchange = async e => {
+      const sw = e.target, want = sw.checked, out = $('stateExternalError');
+      sw.disabled = true; out.textContent = '';
+      try { const s = await call('settings', { allowExternalStateWrites: want }); sw.checked = !!s.allowExternalStateWrites; toast(sw.checked ? 'External clients may write state.' : 'External state writes are off.'); }
+      catch (x) { sw.checked = !want; out.textContent = x.message; }
+      finally { sw.disabled = false; }
+    };
+    async function loadKeys() {
+      const host = $('stateKeyList');
+      try {
+        const { keys = [] } = await call('keys');
+        $('stateKeyNew').hidden = false;
+        host.innerHTML = keys.length ? `<ul class="st-keylist">${keys.map(k => `<li class="${k.revokedAt ? 'is-revoked' : ''}" data-key="${esc(k.id)}"><div class="st-keymain"><strong>${esc(k.name)}</strong><span class="st-prefixes">${(k.prefixes || []).map(p => `<code>${esc(p)}</code>`).join('')}</span></div><div class="st-keymeta"><span>Created ${timeTag(k.createdAt, when(k.createdAt))}</span><span>${k.lastUsedAt ? 'Last used ' + timeTag(k.lastUsedAt) : 'Never used'}</span>${k.revokedAt ? `<span class="st-revoked">Revoked ${timeTag(k.revokedAt)}</span>` : ''}</div>${k.revokedAt ? '' : `<button type="button" class="cr-secondary st-small" data-revoke="${esc(k.id)}">Revoke</button>`}</li>`).join('')}</ul>` : '<p class="st-muted">No producer keys yet.</p>';
+        host.querySelectorAll('[data-revoke]').forEach(b => b.onclick = async () => {
+          const k = keys.find(x => x.id === b.dataset.revoke);
+          if (!(await engine.confirm({ title: 'Revoke "' + (k?.name || 'key') + '"?', message: 'Systems using this key can no longer write state. This cannot be undone.', confirmText: 'Revoke key', danger: true }))) return;
+          b.disabled = true;
+          try { await call('keys/revoke', { id: b.dataset.revoke }); toast('Key revoked.'); loadKeys(); }
+          catch (x) { b.disabled = false; toast(x.message); }
+        });
+      } catch (e) {
+        if (routeMissing(e)) { $('stateKeyNew').hidden = true; host.innerHTML = '<p class="st-muted" data-keys-missing>Producer keys are not available on this gateway yet.</p>'; }
+        else host.innerHTML = `<p class="st-err">Could not load keys. ${esc(e.message)}</p>`;
+      }
+    }
+    $('stateKeyNew').onclick = () => {
+      const d = workspaceDialog('Create producer key', `<form class="workspace-form st-keyform" novalidate>
+        <label>Name<input name="name" required maxlength="60" autocomplete="off" placeholder="GrayTern deploy script"></label>
+        <label>Record id prefixes<textarea name="prefixes" rows="3" required spellcheck="false" placeholder="release:graytern-&#10;service:graytern-"></textarea><small>One per line or comma separated. The key may write only records whose id starts with one of these.</small></label>
+        <p class="st-err" role="alert"></p>
+        <footer><button type="button" class="cr-secondary" data-cancel>Cancel</button><button class="cr-primary">Create key</button></footer>
+      </form>`);
+      d.classList.add('st-key-dialog');
+      const f = d.querySelector('form'), out = f.querySelector('[role=alert]');
+      f.querySelector('[data-cancel]').onclick = () => d.close();
+      f.onsubmit = async ev => {
+        ev.preventDefault(); out.textContent = '';
+        const name = f.elements.name.value.trim(), prefixes = f.elements.prefixes.value.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+        if (!name) { out.textContent = 'Give the key a name.'; f.elements.name.focus(); return; }
+        if (!prefixes.length) { out.textContent = 'Add at least one record id prefix.'; f.elements.prefixes.focus(); return; }
+        const button = f.querySelector('.cr-primary'); button.disabled = true;
+        try {
+          const res = await call('keys', { name, prefixes });
+          f.innerHTML = `<p class="st-secret-warn" role="status">${ic('lock')}<span>Copy this secret now. It will not be shown again.</span></p>
+            <div class="st-secret"><code data-secret>${esc(res.secret)}</code><button type="button" class="cr-secondary" data-copy>${ic('copy')} Copy</button></div>
+            <p class="st-hint">Key <strong>${esc(res.key?.name || name)}</strong> may write records whose id starts with ${(res.key?.prefixes || prefixes).map(p => `<code>${esc(p)}</code>`).join('')}</p>
+            <footer><button type="button" class="cr-primary" data-done>Done</button></footer>`;
+          f.querySelector('[data-copy]').onclick = async e => {
+            try { await navigator.clipboard.writeText(res.secret); e.currentTarget.lastChild.textContent = ' Copied'; }
+            catch { const r = document.createRange(); r.selectNodeContents(f.querySelector('[data-secret]')); getSelection().removeAllRanges(); getSelection().addRange(r); toast('Select and copy the secret.'); }
+          };
+          f.querySelector('[data-done]').onclick = () => d.close();
+          loadKeys();
+        } catch (x) { out.textContent = x.message; button.disabled = false; }
+      };
+      f.elements.name.focus();
+    };
+
+    return { route, leave, changed, active: on, reload: load };
+  })();
+
   async function showMemoryEntry(id) {
     const d = workspaceDialog('Memory', '<div class="memory-detail">Loading…</div>');
     d.classList.add('memory-detail-dialog');

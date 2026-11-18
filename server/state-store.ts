@@ -37,6 +37,8 @@ const STATUS_BY_CODE: Record<StateErrorCode, number> = {
   basis_not_allowed: 400,
   not_owner: 403,
   not_found: 404,
+  unsigned_caller: 403,
+  evidence_not_found: 400,
   invalid: 400,
 };
 
@@ -96,8 +98,9 @@ export const STATE_SCHEMAS: Record<StateType, StateTypeSchema> = {
   account: {
     fields: {
       signedIn: { type: 'boolean', bases: ['observed'], systemOwned: true },
-      loginExpiresAt: { type: 'string', bases: ['observed'], systemOwned: true },
+      loginExpiresAt: { type: 'string|null', bases: ['observed'], systemOwned: true },
       state: { type: 'string', bases: ['observed'], systemOwned: true },
+      plan: { type: 'string|null', bases: ['observed'], systemOwned: true },
     },
   },
 };
@@ -164,8 +167,9 @@ function cap(name: string, v: unknown, max: number): string | undefined {
 }
 
 /** Normalise evidence. `trustVerified` is the store's rule: `verified` is
- *  honoured only on `message` evidence in set(); produce() marks all of it. */
-function cleanEvidence(list: unknown, mode: 'set' | 'produce'): StateEvidence[] {
+ *  honoured only on `message` evidence in set(); produce() marks all of it,
+ *  except a producer-KEY write ('produce-unverified'), which marks none. */
+function cleanEvidence(list: unknown, mode: 'set' | 'produce' | 'produce-unverified'): StateEvidence[] {
   if (list === undefined || list === null) return [];
   if (!Array.isArray(list)) throw bad('evidence must be a list');
   if (list.length > MAX_EVIDENCE) throw bad(`at most ${MAX_EVIDENCE} evidence entries per field`);
@@ -198,7 +202,10 @@ function cleanEvidence(list: unknown, mode: 'set' | 'produce'): StateEvidence[] 
       out.args = e.args;
     }
     if (mode === 'produce') out.verified = true;
+    else if (mode === 'produce-unverified') { /* a key's client: never verified, not even a message it claims */ }
     else if (kind === 'message' && e.verified === true) out.verified = true;
+    // The controller strips any client value and sets it only after its transcript check.
+    if (mode === 'set' && kind === 'mcp' && e.transcriptChecked === true) out.transcriptChecked = true;
     return out;
   });
 }
@@ -376,6 +383,8 @@ export class StateStore implements StateStoreApi {
         const value = validateValue(name, inp.value, fs, inp.basis);
         const evidence = cleanEvidence(inp.evidence, 'set');
 
+        if (writer.kind === 'agent' && writer.unsigned && inp.basis !== 'inferred')
+          throw new StateError('unsigned_caller', `this conversation's identity is not signed (no valid X-X056-Caller-Sig), so it may write only inferred values, not ${inp.basis} ${name}`, name);
         if (writer.kind === 'delegate' && inp.basis !== 'inferred')
           throw new StateError('not_owner', 'A delegate may write only inferred values', name);
         if (inp.basis === 'declared') {
@@ -430,7 +439,7 @@ export class StateStore implements StateStoreApi {
         scope: scope ?? cur?.scope ?? 'global',
         status: input.status ?? cur?.status ?? 'active',
         revision,
-        owner: cur ? cur.owner : writer.kind === 'agent' && writer.projectId && writer.sessionId ? { projectId: writer.projectId, sessionId: writer.sessionId } : null,
+        owner: cur ? cur.owner : writer.kind === 'agent' && !writer.unsigned && writer.projectId && writer.sessionId ? { projectId: writer.projectId, sessionId: writer.sessionId } : null,
         fields: after,
         updatedAt: at,
       };
@@ -448,7 +457,9 @@ export class StateStore implements StateStoreApi {
     init: { type: StateType; title: string; scope?: StateScope },
     fields: Record<string, { value: StateField['value']; evidence: StateEvidence[]; staleAfterMs?: number }>,
     producer: string,
+    opts?: { verified?: boolean },
   ): StateEntityView | null {
+    const evidenceMode = opts?.verified === false ? 'produce-unverified' : 'produce';
     const type = validateId(id);
     if (!STATE_TYPES.includes(init.type) || init.type !== type) throw bad('init.type must match the id prefix');
     const title = validateTitle(init.title);
@@ -475,7 +486,7 @@ export class StateStore implements StateStoreApi {
         const fs = schema.fields[name];
         if (!fs && schema.strict) throw bad(`${type} has no field ${name}`, name);
         const value = validateValue(name, inp?.value, fs, 'observed');
-        const evidence = cleanEvidence(inp.evidence, 'produce');
+        const evidence = cleanEvidence(inp.evidence, evidenceMode);
         if (evidence.length === 0) throw new StateError('evidence_required', `produced ${name} needs evidence`, name);
         const prev = before[name];
         if (prev && eqValue(prev.value, value) && prev.basis === 'observed') continue;

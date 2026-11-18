@@ -11,6 +11,7 @@ import { sweepScheduleEnabled } from './storage-sweeper.js';
 import { appleAppSiteAssociation } from './apple-app-site.js';
 import { installLoopWatchdog } from './loop-watchdog.js';
 import { deployDirFor, startStateProducer, stateProducerEnabled } from './state-producer.js';
+import { startAccountProducer } from './state-account-producer.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 
@@ -70,6 +71,13 @@ export async function createApp(cfg: GatewayConfig): Promise<INestApplication> {
     });
     app.getHttpServer().once('close', () => producer.stop());
   });
+  // Accounts (phase 3): account:<name> from the same cheap reads GET
+  // /api/accounts makes. Every instance has its own accounts and state, so no
+  // deploy-dir gate; X056_STATE_PRODUCER=off turns it off with the other one.
+  if ((process.env.X056_STATE_PRODUCER ?? '').toLowerCase() !== 'off') {
+    const accountProducer = startAccountProducer({ stateDir: cfg.stateDir });
+    app.getHttpServer().once('close', () => accountProducer.stop());
+  }
   express.get('/api/version', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const active=frontend.current();res.json(active?{backend:version.backend,ui:{revision:active.revision.slice(0,7),fingerprint:active.id,dirty:false}}:version.current());

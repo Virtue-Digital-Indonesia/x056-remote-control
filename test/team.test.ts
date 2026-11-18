@@ -441,5 +441,11 @@ describe('helpers ride along with a send', () => {
     expect(env).toMatchObject({ X056_URL: 'http://gw', X056_RELAY_FROM: sid, X056_DELEGATE_OF: p.id + '/' + sid });
     expect(env.X056_SELF_PROJECT_ID).toBeUndefined();
     expect(env.X056_SELF_SESSION_ID).toBeUndefined();
+    // Signed caller identity: each bridge carries the HMAC of its own subject.
+    const { verifyCallerSig, convSubject, delegateSubject } = await import('../server/caller-sig.js');
+    expect(verifyCallerSig(stateDir, convSubject(p.id, sid), calls[0].mcp!.env.X056_CALLER_SIG)).toBe(true);
+    const d = mgr.listDelegates(p.id, sid)[0];
+    expect(verifyCallerSig(stateDir, delegateSubject(d.id, p.id, sid), env.X056_CALLER_SIG)).toBe(true);
+    expect(verifyCallerSig(stateDir, convSubject(p.id, sid), env.X056_CALLER_SIG)).toBe(false);
   });
 });

@@ -39,6 +39,11 @@ export interface StateEvidence {
    *  value is stripped before the store sees it. `mcp` evidence is never
    *  verified in phase 1 ("external, not verified by x056"). */
   verified?: boolean;
+  /** Set ONLY by the gateway (phase 3): `mcp` evidence from a SIGNED agent
+   *  that matches a real call of that server/tool in the conversation's own
+   *  transcript within the last 30 minutes. The call happened; the gateway did
+   *  not replay it, so `verified` stays false. Client values are stripped. */
+  transcriptChecked?: boolean;
 }
 
 export interface StateField {
@@ -118,6 +123,10 @@ export interface StateWriter {
   /** agent: its own conversation. delegate: its ORCHESTRATOR's. */
   projectId?: string;
   sessionId?: string;
+  /** The ids were CLAIMED without a valid X-X056-Caller-Sig (phase 2).
+   *  agent: may write only `inferred` and owns nothing it creates. delegate:
+   *  keeps the delegate rules (already inferred-only); marked in the actor. */
+  unsigned?: boolean;
 }
 
 export interface StateFieldInput {
@@ -174,6 +183,8 @@ export type StateErrorCode =
   | 'basis_not_allowed' // 400 (type schema forbids that basis on that field)
   | 'not_owner' // 403 (delegate writing outside its orchestrator's entities, or a non-inferred delegate write)
   | 'not_found' // 404
+  | 'unsigned_caller' // 403 (an agent whose identity is not signed writing anything but inferred)
+  | 'evidence_not_found' // 400 (mcp evidence with no matching call in the conversation's transcript, last 30 min)
   | 'invalid'; // 400
 
 export interface StateErrorBody {
@@ -212,6 +223,8 @@ export interface StateStoreApi {
     init: { type: StateType; title: string; scope?: StateScope },
     fields: Record<string, { value: StateField['value']; evidence: StateEvidence[]; staleAfterMs?: number }>,
     producer: string,
+    /** verified:false = a producer KEY's write (6c): its evidence is never marked verified. */
+    opts?: { verified?: boolean },
   ): StateEntityView | null;
   settings(): StateSettings;
   updateSettings(patch: Partial<StateSettings>): StateSettings;
