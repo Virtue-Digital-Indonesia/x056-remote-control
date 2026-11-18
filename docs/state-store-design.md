@@ -185,6 +185,18 @@ Each phase is shippable alone. Phase 1 already removes the stale-release-note pr
 3. **Who writes decisions: as recommended.** The owner directly (panel or external client), plus agents only when quoting the owner's own message, checked server-side.
 4. **Producer keys (6c): later, and not for GrayTern.** This store takes the idea from GrayTern; it does not touch GrayTern. No GrayTern entities are seeded and no GrayTern script gets a key. Producer keys stay in phase 3 for x056's own systems.
 
+## 12. As built (2026-11-18)
+
+All three phases are built: 5e8d8f7 (migration 9), 3468a26 (phase 1), 139f7f6 (phases 2 and 3). Differences from the plan above:
+
+- **Owner quotes.** Agents cannot see message ids, so `message` evidence also takes `quote` (8+ characters of the owner's exact words). The gateway finds the newest human-sent journal row containing it. The journal keeps 200 rows, so only recent messages verify.
+- **Pins.** 12 per project or space and a 6,000-character block (decision 2), placed inside the existing shared memory block so every existing strip path removes it. No pins on a turn where the owner turned memory off.
+- **Signing key** is persistent (`state/secrets/caller-sig.key`), not per boot, so a restart does not break running bridges. Unsigned agent claims may still write `inferred`, with owner null and "(unsigned)" in the actor. Pinning and owner-quoted `declared` writes need a signature.
+- **Producer keys** cannot take `decision:` or `account:` prefixes, nor cover `release:x056-prod`. Their evidence is stored unverified. Keys are minted only from the panel or plain REST; agent markers and the `/mcp` path are refused. Any gateway-token holder can still mint one over plain REST (the same trust level as `/api/memory/bulk`).
+- **Account producer** writes `account:<name>` with signedIn, state, loginExpiresAt and plan. "Limited until" is not written yet.
+- **Release producer.** `backend` and `panel` are what the process actually runs. `.deploy/status.json` gives `liveSince` and `pending`. The deployer never records "building" versus "waiting for idle", so `pending` says "requested (building or waiting for idle)".
+- **Not built:** the Bot's "what changed since yesterday" brief line, and an iOS view.
+
 ## 11. Risks
 
 - **Agents ignoring the tools.** The system note and pinned lines help, but nothing forces an agent to read before claiming. The producers and the conflict notice are the safety net.

@@ -1957,6 +1957,47 @@ GrayTern; this store takes the idea only and holds NO GrayTern records
   `state_set`, `state_history`; the system note tells agents to read before
   claiming and record after a deploy, swap or ownership change. Live event
   `state_changed` via `manager.broadcastTransient` (subscribers only).
+- **Pins + context (phase 2, `server/state-pins.ts`)**: up to 12 pins per
+  `project:<id>` / `space:<id>` (`state_pins`, GET/POST `/api/state/pins`,
+  MCP `state_pin`). `launch()` puts a `[Pinned state]` block (space pins,
+  then project, max 6,000 chars) INSIDE the `[Shared memory reference]`
+  block, so every reader that strips memory context strips it too; skipped
+  when memory is turned off for that turn (`enabled: false`), kept when
+  memory merely fails. `[[state:<id>]]` in a note expands only in the
+  injected copy.
+- **Signed caller identity (`server/caller-sig.ts`)**: `X056_CALLER_SIG` =
+  HMAC-SHA256 of `conv:<pid>:<sid>` / `delegate:<id>:<pid>:<sid>` under a
+  PERSISTENT key (`state/secrets/caller-sig.key`, 0600), in each bridge's
+  env (not part of process identity, so no respawns). The stdio bridge sends
+  `X-X056-Caller` + `X-X056-Caller-Sig` on every call; in-process `/mcp`
+  sends neither. An agent claim without a valid sig is `unsigned`: inferred
+  only, owner null; declared (owner quotes) and pinning need a signed
+  caller. It stops casual impersonation, not a determined agent: every
+  session can read another's `state/mcp/<sid>.json` (same uid).
+- **MCP evidence (phase 3, `server/state-evidence.ts`)**: a signed agent's
+  `mcp` evidence on an observed field must match a call of that server/tool
+  in its OWN transcript within 30 min (last 4 MB; Claude `mcp__<server>__<tool>`
+  with non-alphanumerics folded to `_`, Codex `McpToolCall` items) ->
+  `transcriptChecked`, else 400 `evidence_not_found`. `verified` stays false.
+- **Producer keys (`server/state-keys*.ts`)**: operator-only routes
+  `/api/state/keys` (agent markers and the /mcp via path refused); secret
+  `x056sk_...` shown once, sha256 at rest. `POST /api/state/produce` is
+  `@Public` and takes ONLY `X-X056-State-Key`: prefix-scoped ids, observed
+  with evidence (stored unverified), 60 writes/min, `state_producer_write`
+  in events.jsonl. Prefixes never cover `decision:`, `account:` or the
+  gateway's own release id. Known gap: any token holder (agents included)
+  can mint a key over plain REST, as with `/api/memory/bulk`.
+- **Account producer (`server/state-account-producer.ts`)**: `account:<name>`
+  (signedIn, state, loginExpiresAt, plan) every 60 s from the same cheap
+  reads `GET /api/accounts` makes (a copy of that logic, never the route,
+  which can launch a usage probe). Runs on the dev instance too (its own
+  store). Removed accounts keep their last record.
+- **Panel**: Memory page > State (`/memory?tab=state[&id=<id>]`, also inside
+  a project's Memory page). Neutral basis badges (observed filled, declared
+  outline, inferred dashed), amber only for stale. Edit as owner writes
+  declared; the lock list of system-owned fields is a COPY of
+  `STATE_SCHEMAS` in control-room.js, so change both. Test:
+  `test/browser/state-tab.cjs` (seeds with revision 0: fresh fixture).
 
 ## Per-conversation worktrees (2026-11-13)
 
