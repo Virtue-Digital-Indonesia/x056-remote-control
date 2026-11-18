@@ -113,6 +113,16 @@ const MIGRATIONS: Migration[] = [
     CREATE TABLE IF NOT EXISTS state_producer_keys(id TEXT PRIMARY KEY, name TEXT NOT NULL, prefixes TEXT NOT NULL, key_hash TEXT NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT);
     CREATE TABLE IF NOT EXISTS state_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `),
+  // State store phase 2/3: pinned entities per project/space (context lines),
+  // and producer-key use tracking.
+  (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS state_pins(scope_key TEXT NOT NULL, entity_id TEXT NOT NULL, position INTEGER NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(scope_key, entity_id));
+      CREATE INDEX IF NOT EXISTS state_pins_entity ON state_pins(entity_id);
+    `);
+    const cols = db.prepare('PRAGMA table_info(state_producer_keys)').all().map((r) => String(r.name));
+    if (!cols.includes('last_used_at')) db.exec('ALTER TABLE state_producer_keys ADD COLUMN last_used_at TEXT');
+  },
 ];
 
 type Row = Record<string, unknown>;

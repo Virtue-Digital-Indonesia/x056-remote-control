@@ -223,3 +223,29 @@ export interface StateSettings {
   /** External /mcp clients may write (owner decision 2026-11-18: ON by default). */
   allowExternalStateWrites: boolean;
 }
+
+// ---- Phase 2: pins (context lines) ----------------------------------------
+
+/** Where a pin applies: `project:<id>` or `space:<id>` (memory's words). */
+export type StatePinScope = string;
+export const STATE_PIN_LIMIT = 12; // owner decision 2026-11-18: more than 5, agents run 1M context
+export const STATE_CONTEXT_CHAR_CAP = 6000; // ~1,500 tokens for the whole pinned block
+
+export interface StatePin {
+  scopeKey: StatePinScope;
+  entityId: string;
+  position: number;
+  createdAt: string;
+}
+
+// ---- Phase 3: producer keys (6c) -------------------------------------------
+
+export interface StateProducerKey {
+  id: string; // 'spk_<8 hex>'
+  name: string; // 1-60 chars
+  /** Entity id prefixes this key may write, e.g. ['service:ahu-', 'release:licence-portal']. */
+  prefixes: string[];
+  createdAt: string;
+  revokedAt: string | null;
+  lastUsedAt: string | null;
+}
