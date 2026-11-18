@@ -888,7 +888,14 @@
   .pal-head .pal-input:focus { border: 0; }
   .pal-hint { flex: none; font-size: 10px; color: var(--faint); white-space: nowrap; }
   .pal-hint kbd { font: inherit; font-size: 9px; border: 1px solid var(--border); border-radius: 4px; padding: 1px 4px; margin: 0 2px 0 4px; color: var(--muted); }
-  .palette-list { max-height: 52vh; overflow-y: auto; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); scrollbar-width: thin; }
+  /* The wrap is a grid and its auto column grows to the card's min-content, which a long
+     nowrap title made wider than the dialog (rows ran off the right edge, the dialog
+     scrolled sideways). min-width:0 on every level lets the ellipsis do the work. */
+  .modal.palette, .modern-prompt .modal.palette { min-width: 0; padding: 12px 10px 10px; }
+  .pal-head .pal-input { min-width: 0; flex: 1; }
+  .palette-list { max-height: 52vh; overflow-y: auto; overflow-x: hidden; margin-top: 12px; padding-top: 6px; border-top: 1px solid var(--border); scrollbar-width: thin; }
+  .pal-item { min-width: 0; }
+  .pal-text > * { display: block; min-width: 0; max-width: 100%; }
   .pal-group { font-size: 10px; font-weight: 600; letter-spacing: .6px; text-transform: uppercase; color: var(--faint); padding: 10px 10px 4px; }
   .pal-group:first-child { padding-top: 4px; }
   .pal-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
@@ -6406,6 +6413,17 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
       render(); setTimeout(function () { inp.focus(); }, 20);
     });
   }
+  // ⌘K / Ctrl+K opens the palette from EVERY page, before anything else sees the
+  // key: a window capture listener runs ahead of every element and document
+  // handler, so a focused field, a page's own keydown handler or the composer's
+  // formatting handler cannot swallow it. Not gated on shortcutsOn() or on an open
+  // dialog (the palette opens over conversation dialogs too).
+  window.addEventListener('keydown', function (e) {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey || e.isComposing) return;
+    if (e.code !== 'KeyK' && String(e.key).toLowerCase() !== 'k') return;
+    e.preventDefault(); e.stopPropagation();
+    try { openPalette(); } catch (err) { console.error('palette', err); }
+  }, true);
   // Global shortcut dispatch. Uses e.code (physical key) so it's layout- and
   // modifier-independent (⌥+letter on macOS otherwise reports the special char).
   document.addEventListener('keydown', function (e) {
@@ -6417,7 +6435,6 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
       return;
     }
     var mod = e.metaKey || e.ctrlKey;
-    if (mod && !e.altKey && (e.code === 'KeyK' || String(e.key).toLowerCase() === 'k')) { e.preventDefault(); openPalette(); return; }
     if (anyModalOpen() || document.querySelector('dialog[open]')) return; // dialogs own their keyboard input
     if (!shortcutsOn()) return; // turned off in the shortcuts dialog (Escape above still works)
     if (mod && !e.altKey) {
