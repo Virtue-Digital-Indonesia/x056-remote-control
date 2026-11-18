@@ -10,6 +10,7 @@ import { buildModule, type GatewayConfig } from './app.module.js';
 import { sweepScheduleEnabled } from './storage-sweeper.js';
 import { appleAppSiteAssociation } from './apple-app-site.js';
 import { installLoopWatchdog } from './loop-watchdog.js';
+import { deployDirFor, startStateProducer, stateProducerEnabled } from './state-producer.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 
@@ -57,6 +58,18 @@ export async function createApp(cfg: GatewayConfig): Promise<INestApplication> {
   const publicDir = dirname(panelPath);
   const version = new VersionInfo(publicDir);
   const frontend = new FrontendReleases(cfg.stateDir,version.backend.source);
+  // Shared state store: keep release:x056-prod current. Only where a deploy dir
+  // exists (production); the dev instance and tests never write it.
+  const deployDir = deployDirFor(cfg.workspaceRoot);
+  void stateProducerEnabled(deployDir).then((on) => {
+    if (!on) return;
+    const producer = startStateProducer({
+      stateDir: cfg.stateDir,
+      deployDir,
+      version: () => ({ backend: version.backend.revision, panel: (frontend.current()?.revision ?? version.current().ui.revision) || undefined }),
+    });
+    app.getHttpServer().once('close', () => producer.stop());
+  });
   express.get('/api/version', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const active=frontend.current();res.json(active?{backend:version.backend,ui:{revision:active.revision.slice(0,7),fingerprint:active.id,dirty:false}}:version.current());

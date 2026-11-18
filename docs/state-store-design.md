@@ -109,7 +109,7 @@ There are three directions, each with its own rules.
 These are Efran's external assistant (an OAuth client) and anything else holding the gateway token or a passkey session.
 
 - **Reads:** allowed. `state_get`, `state_list` and `state_history` work exactly as for agents. A client with a token can already read memory and conversations, so this exposes nothing new.
-- **Writes:** off by default, behind a setting `allowExternalStateWrites` modelled on `allowExternalApprovals`.
+- **Writes:** on by default (owner decision, section 10), behind a setting `allowExternalStateWrites` modelled on `allowExternalApprovals` that can turn them off.
   - The route recognises an external caller only through the existing trusted via pair (`x-x056-mcp-via` + the per-boot secret, `server/mcp-via.ts`). A plain REST call cannot claim to be one.
   - When on, an external client may write `declared` (it acts for the operator) and `inferred`. It may write `observed` only with evidence, and system-owned fields never.
   - The actor is `mcp (operator) · set · oauth:<client name> · <reason>`, and every write appends `state_external_write` to `events.jsonl`.
@@ -172,18 +172,18 @@ This costs one env var and one check per route. It also fixes the existing `X-X0
 
 | Phase | What | Size |
 |---|---|---|
-| 1 | Tables, the four tools and REST routes, the write rules in section 3, x056 deploy producers, history, tests. Seed 6 to 8 entities by hand: x056 prod, GrayTern frontend and backend releases, GrayTern backend ownership, AHU on-prem decision, valbox-exit decisions | about 1 day |
+| 1 | Tables, the four tools and REST routes, the write rules in section 3, x056 deploy producers, history, tests. External writes (6a, on by default). Seed by hand after deploy: x056 decisions only (`release:x056-prod` comes from the producer) | about 1 day |
 | 2 | Panel State tab, pinned-entity context lines, `[[state:…]]` in notes, signed caller identity | about 1 day |
-| 3 | External writes setting (6a), MCP evidence check against transcripts (6b), producer keys for other systems (6c), account producer | about 1 day |
+| 3 | MCP evidence check against transcripts (6b), producer keys for other systems (6c), account producer | about 1 day |
 
 Each phase is shippable alone. Phase 1 already removes the stale-release-note problem for x056 itself.
 
-## 10. Decisions for Efran
+## 10. Decisions (Efran, 2026-11-18)
 
-1. **External writes (6a).** Recommended: off by default, turned on when your external assistant needs it.
-2. **Pinned state in every turn (section 5).** Recommended: yes, but capped at 5 entities and about 150 tokens per conversation.
-3. **Who writes decisions.** Recommended: you directly (panel or external client), plus agents only when quoting your message, verified server-side.
-4. **Producer keys for other systems (6c).** Recommended: phase 3, starting with GrayTern's deploy script.
+1. **External writes (6a): ON by default.** `allowExternalStateWrites` defaults to true and ships in phase 1, with the same limits (trusted via pair only, no system-owned fields, observed needs evidence, reason required, every write logged).
+2. **Pinned state in every turn: yes, with a bigger budget.** Most conversations run on 1M-context models, so phase 2 pins up to 12 entities per project or space, capped at about 1,500 tokens, instead of 5 and 150.
+3. **Who writes decisions: as recommended.** The owner directly (panel or external client), plus agents only when quoting the owner's own message, checked server-side.
+4. **Producer keys (6c): later, and not for GrayTern.** This store takes the idea from GrayTern; it does not touch GrayTern. No GrayTern entities are seeded and no GrayTern script gets a key. Producer keys stay in phase 3 for x056's own systems.
 
 ## 11. Risks
 

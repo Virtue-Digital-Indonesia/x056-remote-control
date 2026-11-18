@@ -103,6 +103,16 @@ const MIGRATIONS: Migration[] = [
     }
     db.exec('CREATE INDEX artifacts_search ON artifacts(removed, seq, search)');
   },
+  // Shared state store (server/state-store.ts, docs/state-store-design.md).
+  // `state_fts` is maintained by the store (id, title, string field values).
+  (db) => db.exec(`
+    CREATE TABLE IF NOT EXISTS state_entities(id TEXT PRIMARY KEY, type TEXT NOT NULL, scope TEXT NOT NULL, revision INTEGER NOT NULL, status TEXT NOT NULL, title TEXT NOT NULL, fields TEXT NOT NULL, owner TEXT, updated_at TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS state_entities_type_scope ON state_entities(type, scope);
+    CREATE TABLE IF NOT EXISTS state_revisions(id TEXT NOT NULL, revision INTEGER NOT NULL, actor TEXT NOT NULL, via TEXT NOT NULL, reason TEXT NOT NULL, changes TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY(id, revision));
+    CREATE VIRTUAL TABLE IF NOT EXISTS state_fts USING fts5(id UNINDEXED, title, body);
+    CREATE TABLE IF NOT EXISTS state_producer_keys(id TEXT PRIMARY KEY, name TEXT NOT NULL, prefixes TEXT NOT NULL, key_hash TEXT NOT NULL, created_at TEXT NOT NULL, revoked_at TEXT);
+    CREATE TABLE IF NOT EXISTS state_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  `),
 ];
 
 type Row = Record<string, unknown>;

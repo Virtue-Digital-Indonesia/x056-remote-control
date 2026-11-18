@@ -1,4 +1,5 @@
 import { MemoryController } from './memory.controller.js';
+import { StateController } from './state.controller.js';
 import { ChatsController } from './chats.controller.js';
 import { ProjectSpacesController } from './project-spaces.controller.js';
 import { FilesController } from './files.controller.js';
@@ -256,7 +257,7 @@ export function buildModule(cfg: GatewayConfig): unknown {
   );
 
   @Module({
-    controllers: [ProjectSpacesController, FilesController, ChatsController, MemoryController, TitlesController, ApiController, WorkspaceController, McpHttpController, OAuthController, McpOAuthController, StorageController, DiagnosticsController],
+    controllers: [ProjectSpacesController, FilesController, ChatsController, MemoryController, StateController, TitlesController, ApiController, WorkspaceController, McpHttpController, OAuthController, McpOAuthController, StorageController, DiagnosticsController],
     providers: [
       { provide: SessionManager, useValue: manager },
       { provide: PUSH_SERVICE, useValue: push },

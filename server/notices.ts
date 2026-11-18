@@ -452,6 +452,16 @@ export function noticeFor(kind: string, data: Record<string, unknown>, ctx: Noti
       return null;
     }
 
+    case 'state_conflict': {
+      // Two writers disagreed about an observed value within minutes
+      // (server/state-store.ts). Normal tier: bell, dot and the panel.
+      const val = (v: unknown) => cutWords(v === undefined ? 'unset' : typeof v === 'string' ? v : JSON.stringify(v), 60);
+      const prev = (data.previous || {}) as { value?: unknown; by?: unknown };
+      const next = (data.next || {}) as { value?: unknown; by?: unknown };
+      return make('normal', 'finished', `${cutWords(String(data.field || 'field'), 40)}: ${val(prev.value)} (${cutWords(String(prev.by || '?'), 60)}) vs ${val(next.value)} (${cutWords(String(next.by || '?'), 60)})`,
+        `state-conflict:${data.id}:${data.field}:${data.at || ctx.at || ''}`, { title: cutWords(`State conflict: ${data.id}`, TITLE_MAX), tag: `x056-state-${data.id}`, link: '/memory' });
+    }
+
     case 'storage_manifest': {
       // Quiet on purpose (bell + dot, never a push): a cleanup can wait for
       // the owner. Category `finished`, not `automation`: a device with
@@ -484,4 +494,4 @@ export function noticeFor(kind: string, data: Record<string, unknown>, ctx: Noti
 }
 
 /** Which kinds noticeFor can answer, so the emitter skips the rest cheaply. */
-export const NOTICE_KINDS = new Set(['question', 'mcp_approval', 'session_done', 'session_error', 'conversation_settled', 'supervisor', 'autopilot', 'delegate_report', 'cron_failed', 'mcp_oauth', 'login_expiry', 'turn_orphaned', 'restart_interrupted', 'bot_notice', 'limit_continue', 'limit_resume', 'storage_manifest', 'question_agent_action']);
+export const NOTICE_KINDS = new Set(['question', 'mcp_approval', 'session_done', 'session_error', 'conversation_settled', 'supervisor', 'autopilot', 'delegate_report', 'cron_failed', 'mcp_oauth', 'login_expiry', 'turn_orphaned', 'restart_interrupted', 'bot_notice', 'limit_continue', 'limit_resume', 'storage_manifest', 'question_agent_action', 'state_conflict']);

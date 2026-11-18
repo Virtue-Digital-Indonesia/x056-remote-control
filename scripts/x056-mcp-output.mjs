@@ -159,6 +159,12 @@ const schemas = {
 for (const name of ['code_search', 'code_callers', 'code_callees', 'code_impact', 'code_explore', 'code_node'])
   schemas[name] = object({ text: str, isError: bool });
 
+const stateEntity = { type: 'object' };
+schemas.state_get = object({ entity: stateEntity });
+schemas.state_list = object({ rows: array({ type: 'object' }) });
+schemas.state_set = object({ entity: stateEntity, conflicts: array({ type: 'object' }) });
+schemas.state_history = object({ revisions: array({ type: 'object' }) });
+
 const definitions = { entry, sourceRef, source, relationship };
 // Include only definitions reachable from this action, not all memory metadata
 // in every action. References keep revision/source arrays small in discovery.

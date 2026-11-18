@@ -258,3 +258,11 @@ it('a storage cleanup manifest is quiet: bell and dot, never a push, even with A
   expect(n.id).toBe('storage-manifest:m1');
   for (const s of [DEFAULT_DEVICE_SETTINGS, { ...DEFAULT_DEVICE_SETTINGS, automation: true, finished: true }]) expect(deviceWants(n, s, Date.now())).toBe(false);
 });
+
+it('a state conflict is a normal notice naming the field, both values and both writers', () => {
+  const n = noticeFor('state_conflict', { id: 'release:x056-prod', field: 'backend', previous: { value: 'abc', by: 'system:deployer' }, next: { value: 'def', by: 'agent · set · claude · p/s · x' }, at: '2026-11-18T01:00:00Z' }, {})!;
+  expect(n.tier).toBe('normal');
+  expect(n.title).toBe('State conflict: release:x056-prod');
+  expect(n.body).toBe('backend: abc (system:deployer) vs def (agent · set · claude · p/s · x)');
+  expect(n.link).toBe('/memory');
+});

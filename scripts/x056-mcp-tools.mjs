@@ -718,6 +718,71 @@ for (const [name, description, properties, required] of MEMORY_TOOLS)
     description,
     inputSchema: { type: 'object', properties, required, additionalProperties: false },
   });
+
+// ---- Shared state store (docs/state-store-design.md). Records of what is
+// deployed, owned or decided, each field with a basis and evidence.
+const STATE_BASIS_HELP = 'Every field has a basis: observed (you or a producer saw it; needs at least one evidence item, and goes stale), declared (the owner said it: only when the evidence is the owner\'s own message, kind "message" with the projectId and sessionId of the conversation and either the messageId or a "quote" of the owner\'s exact words (8+ characters); x056 finds that message and checks a human sent it), or inferred (your reasoning; the weakest, and it cannot replace an observed or declared value).';
+const stateScalar = { anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }, { type: 'null' }] };
+const stateEvidence = {
+  type: 'object',
+  properties: {
+    kind: { type: 'string', enum: ['file', 'url', 'api', 'command', 'event', 'mcp', 'message'] },
+    ref: { type: 'string' }, hash: { type: 'string' }, exitCode: { type: 'integer' },
+    server: { type: 'string' }, tool: { type: 'string' }, args: { type: 'object' }, resultHash: { type: 'string' },
+    projectId: { type: 'string' }, sessionId: { type: 'string' }, messageId: { type: 'string' }, quote: { type: 'string' }, at: { type: 'string' },
+  },
+  required: ['kind'],
+  additionalProperties: false,
+};
+const STATE_TOOLS = [
+  [
+    'state_get',
+    'Read one shared state record by id (for example release:x056-prod, ownership:graytern-backend, decision:valbox-no-aws): every field with its value, basis, evidence, age and a stale flag. Call this BEFORE claiming what is deployed, owned or decided. The revision it returns is the expected_revision for state_set.',
+    { id: { type: 'string', description: 'type:slug, e.g. release:x056-prod' } },
+    ['id'],
+  ],
+  [
+    'state_list',
+    'List shared state records as short rows (id, title, key fields with basis, stale fields). Filter by type (release, service, ownership, decision, account), scope (global, space:<id>, project:<id>), a text query and status (active by default, retired, or all).',
+    { type: { type: 'string', enum: ['release', 'service', 'ownership', 'decision', 'account'] }, scope: { type: 'string' }, query: { type: 'string' }, status: { type: 'string', enum: ['active', 'retired', 'all'] }, limit: { type: 'integer', minimum: 1, maximum: 200 } },
+    [],
+  ],
+  [
+    'state_set',
+    'Create or update a shared state record. Record a deploy, swap, ownership change or decision right after it happens, with evidence. expected_revision is the revision you read with state_get (0 to create; a create also needs title). fields maps a field name to {value, basis, evidence?, staleAfterMs?}. ' + STATE_BASIS_HELP + ' A weaker basis never replaces a stronger one (409 weaker_basis with the current value and its proof); a stale expected_revision is 409 state_stale with the current record. Fields the gateway measures itself (release backend, panel, pending, liveSince) are system-owned: only the gateway writes them, never you. reason is required, 1-200 characters. status "retired" retires a record (nothing is deleted).',
+    {
+      id: { type: 'string' },
+      expected_revision: { type: 'integer', minimum: 0 },
+      title: { type: 'string' },
+      scope: { type: 'string' },
+      status: { type: 'string', enum: ['active', 'retired'] },
+      fields: {
+        type: 'object',
+        additionalProperties: {
+          type: 'object',
+          properties: {
+            value: stateScalar,
+            basis: { type: 'string', enum: ['observed', 'declared', 'inferred'] },
+            evidence: { type: 'array', items: stateEvidence, maxItems: 10 },
+            staleAfterMs: { type: 'integer', minimum: 1000 },
+          },
+          required: ['value', 'basis'],
+          additionalProperties: false,
+        },
+      },
+      reason: { type: 'string', minLength: 1, maxLength: 200 },
+    },
+    ['id', 'expected_revision', 'fields', 'reason'],
+  ],
+  [
+    'state_history',
+    'The revisions of a shared state record, newest first: who wrote each change (actor), why, and each field\'s before and after with basis and evidence. Use it to see where a disputed value came from.',
+    { id: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 200 } },
+    ['id'],
+  ],
+];
+for (const [name, description, properties, required] of STATE_TOOLS)
+  TOOLS.push({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } });
 TOOLS.push(...WORKSPACE_TOOLS);
 TOOLS.push(...CHAT_TOOLS);
 TOOLS.push(...PROJECT_FILE_TOOLS);
@@ -726,7 +791,7 @@ for (const tool of CHAT_TOOLS) OUTPUT_SCHEMAS[tool.name] = CHAT_OUTPUT;
 for (const tool of TOOLS) {
   if (!OUTPUT_SCHEMAS[tool.name]) throw new Error(`missing output schema: ${tool.name}`);
   tool.outputSchema = OUTPUT_SCHEMAS[tool.name];
-  const readOnly = /^(list_|read_|search_|get_|code_|wiki_)/.test(tool.name) || ['chat_status', 'memory_search', 'memory_read', 'memory_context','memory_source_search','memory_source_read'].includes(tool.name);
+  const readOnly = /^(list_|read_|search_|get_|code_|wiki_)/.test(tool.name) || ['chat_status', 'memory_search', 'memory_read', 'memory_context','memory_source_search','memory_source_read','state_get','state_list','state_history'].includes(tool.name);
   tool.annotations = { readOnlyHint: readOnly, destructiveHint: ['stop_chat', 'update_chat', 'stop_conversation', 'cancel_queued', 'cancel_scheduled', 'edit_queued', 'pause_scheduled', 'memory_update', 'memory_approve', 'memory_delete', 'dismiss_question'].includes(tool.name), idempotentHint: readOnly, openWorldHint: ['send_chat_message', 'send_message', 'message_self', 'schedule_task', 'answer_question'].includes(tool.name) };
 
 }
@@ -788,6 +853,57 @@ const messages = (rows) => (Array.isArray(rows) ? rows : [])
   .filter((r) => r.role === 'user' || r.role === 'assistant')
   .map(({ role, text, ts, sender }) => ({ role, text, ...(ts !== undefined ? { ts } : {}), ...(sender ? { sender } : {}) }));
 
+
+// ---- state tool rendering and calls ----
+const stateAge = (ms) => ms < 90e3 ? `${Math.round(ms / 1000)}s` : ms < 90 * 60e3 ? `${Math.round(ms / 60e3)}m` : ms < 36 * 3600e3 ? `${Math.round(ms / 3600e3)}h` : `${Math.round(ms / 86400e3)}d`;
+const stateFieldLine = (n, f) => {
+  const tags = [f.basis, f.ageMs !== undefined ? stateAge(f.ageMs) + ' ago' : '', f.stale ? 'STALE' : '', f.unverified ? 'unverified' : ''].filter(Boolean);
+  return `  ${n} = ${JSON.stringify(f.value)} [${tags.join(', ')}] by ${f.by || '?'}`
+    + (Array.isArray(f.evidence) && f.evidence.length ? '\n' + f.evidence.map((e) => `      evidence: ${e.kind}${e.ref ? ' ' + e.ref : ''}${e.exitCode !== undefined ? ' exit ' + e.exitCode : ''}${e.server ? ` ${e.server}.${e.tool || ''}` : ''}${e.messageId ? ` message ${e.messageId}` : ''}${e.hash ? ' ' + e.hash : ''}${e.verified ? ' (verified)' : ''}`).join('\n') : '');
+};
+const stateEntityText = (e) => e
+  ? [`${e.id} · ${e.title} · ${e.status} · ${e.scope} · revision ${e.revision}`, ...Object.entries(e.fields || {}).map(([n, f]) => stateFieldLine(n, f))].join('\n')
+  : 'not found';
+const stateErrorText = (err) => {
+  const b = err?.body;
+  if (!b || typeof b.error !== 'string') return null;
+  return [`${b.error}: ${b.message || err.message}${b.field ? ` (field ${b.field})` : ''}`, ...(b.current ? ['Current record:', stateEntityText(b.current)] : [])].join('\n');
+};
+async function callStateTool(api, name, args) {
+  const q = new URLSearchParams();
+  const caller = SELF.projectId && SELF.sessionId ? { callerProjectId: SELF.projectId, callerSessionId: SELF.sessionId } : {};
+  if (name === 'state_get') {
+    q.set('id', args.id);
+    try {
+      const r = await api('/api/state/get?' + q);
+      return result(stateEntityText(r.entity), { entity: r.entity });
+    } catch (err) { throw Object.assign(new Error(stateErrorText(err) || err.message), err); }
+  }
+  if (name === 'state_list') {
+    for (const k of ['type', 'scope', 'query', 'status', 'limit']) if (args[k] !== undefined) q.set(k, String(args[k]));
+    const r = await api('/api/state/list?' + q);
+    const rows = Array.isArray(r.rows) ? r.rows : [];
+    const text = rows.length ? rows.map((x) => `${x.id} · ${x.title} · ${x.status} · rev ${x.revision}`
+      + Object.entries(x.key || {}).map(([n, f]) => `\n  ${n} = ${JSON.stringify(f.value)} [${f.basis}${f.stale ? ', STALE' : ''}]`).join('')).join('\n') : 'no state records';
+    return result(text, { rows });
+  }
+  if (name === 'state_history') {
+    q.set('id', args.id);
+    if (args.limit !== undefined) q.set('limit', String(args.limit));
+    const r = await api('/api/state/history?' + q);
+    const revisions = Array.isArray(r.revisions) ? r.revisions : [];
+    return result(revisions.length ? revisions.map((v) => `rev ${v.revision} · ${v.at} · ${v.actor}\n  ${v.reason}\n` + Object.entries(v.changes || {}).map(([n, c]) => `  ${n}: ${JSON.stringify(c.before?.value ?? c.before ?? null)} -> ${JSON.stringify(c.after?.value ?? c.after ?? null)}${c.after?.basis ? ' [' + c.after.basis + ']' : ''}`).join('\n')).join('\n') : 'no revisions', { revisions });
+  }
+  // state_set
+  const delegate = !SELF.sessionId && process.env.X056_DELEGATE_ID ? { delegate: { of: process.env.X056_DELEGATE_OF || '', id: process.env.X056_DELEGATE_ID }, from: process.env.X056_RELAY_FROM || undefined } : {};
+  const body = { id: args.id, expectedRevision: args.expected_revision, ...(args.title !== undefined ? { title: args.title } : {}), ...(args.scope !== undefined ? { scope: args.scope } : {}), ...(args.status !== undefined ? { status: args.status } : {}), fields: args.fields, reason: args.reason, ...caller, ...delegate };
+  try {
+    const r = await api('/api/state/set', { method: 'POST', body: JSON.stringify(body) });
+    const conflicts = Array.isArray(r.conflicts) ? r.conflicts : [];
+    return result(`saved ${stateEntityText(r.entity)}` + (conflicts.length ? '\nConflict: ' + conflicts.map((c) => `${c.field} was ${JSON.stringify(c.previous?.value)} (${c.previous?.by}), now ${JSON.stringify(c.next?.value)}`).join('; ') : ''), { entity: r.entity, conflicts });
+  } catch (err) { throw Object.assign(new Error(stateErrorText(err) || err.message), err); }
+}
+
 /** Compatibility entry point for callers that only need the legacy text. */
 export async function callTool(api, name, args) {
   return (await callToolResult(api, name, args)).content[0].text;
@@ -810,6 +926,8 @@ export async function callToolResult(api, name, args) {
   if (WORKSPACE_TOOLS.some(tool => tool.name === name)) return callWorkspaceTool(api, name, args);
   if (CHAT_TOOLS.some(tool => tool.name === name)) return callChatTool(api, name, args, SELF, callToolResult);
   if (PROJECT_FILE_TOOLS.some(tool => tool.name === name)) return callProjectFileTool(api, name, args, SELF);
+
+  if (STATE_TOOLS.some((t) => t[0] === name)) return callStateTool(api, name, args);
   if(MEMORY_TOOLS.some(t=>t[0]===name)){
     const pid=args.projectId||SELF.projectId,sid=args.sessionId||(pid===SELF.projectId?SELF.sessionId:'');
     let path,body;
