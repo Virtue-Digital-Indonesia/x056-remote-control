@@ -1971,9 +1971,14 @@ GrayTern; this store takes the idea only and holds NO GrayTern records
   env (not part of process identity, so no respawns). The stdio bridge sends
   `X-X056-Caller` + `X-X056-Caller-Sig` on every call; in-process `/mcp`
   sends neither. An agent claim without a valid sig is `unsigned`: inferred
-  only, owner null; declared (owner quotes) and pinning need a signed
-  caller. It stops casual impersonation, not a determined agent: every
-  session can read another's `state/mcp/<sid>.json` (same uid).
+  only, owner null; declared (owner quotes) needs a signed caller. Pinning
+  does not (owner, 2026-11-19): unsigned callers pin within their own
+  project/space like signed ones. An unsigned DELEGATE is treated as an
+  unsigned agent (owner, 2026-11-19): it may create, inferred only, owner
+  null, actor `agent (unsigned) · set · delegate <id> of <pid>/<sid>`. It
+  stops casual impersonation, not a determined agent: every session can
+  read another's `state/mcp/<sid>.json` (same uid); the owner accepted that
+  gap on 2026-11-19.
 - **MCP evidence (phase 3, `server/state-evidence.ts`)**: a signed agent's
   `mcp` evidence on an observed field must match a call of that server/tool
   in its OWN transcript within 30 min (last 4 MB; Claude `mcp__<server>__<tool>`
@@ -1985,8 +1990,9 @@ GrayTern; this store takes the idea only and holds NO GrayTern records
   `@Public` and takes ONLY `X-X056-State-Key`: prefix-scoped ids, observed
   with evidence (stored unverified), 60 writes/min, `state_producer_write`
   in events.jsonl. Prefixes never cover `decision:`, `account:` or the
-  gateway's own release id. Known gap: any token holder (agents included)
-  can mint a key over plain REST, as with `/api/memory/bulk`.
+  gateway's own release id. Known gap, accepted by the owner on
+  2026-11-19: any token holder (agents included) can mint a key over plain
+  REST, as with `/api/memory/bulk`.
 - **Account producer (`server/state-account-producer.ts`)**: `account:<name>`
   (signedIn, state, loginExpiresAt, plan) every 60 s from the same cheap
   reads `GET /api/accounts` makes (a copy of that logic, never the route,

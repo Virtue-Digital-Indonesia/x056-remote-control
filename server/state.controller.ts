@@ -134,10 +134,7 @@ export class StateController {
     } else return null;
     if (!pid || !sid) throw new BadRequestException({ error: 'invalid', message: 'Both caller project and conversation are required' });
     this.validateConversation(pid, sid);
-    // A pin changes every later turn's context, so a conversation must prove who it is (delegates pin
-    // for their orchestrator and are checked by its scope alone).
-    if (body.delegate == null && !this.signed(req, `${pid}/${sid}`, convSubject(pid, sid)))
-      throw new ForbiddenException({ error: 'unsigned_caller', message: 'Pinning needs the conversation\'s signed identity (X-X056-Caller-Sig)' });
+    // Unsigned callers may pin too (owner, 2026-11-19): the scope check below is the limit.
     const scopes = [`project:${pid}`];
     try {
       const spaceId = (this.manager as Partial<SessionManager>).projectContext?.().resolve(pid, sid).spaceId;
@@ -203,10 +200,11 @@ export class StateController {
       const id = typeof d?.id === 'string' ? d.id : '';
       if (!pid || !sid || !id) throw new BadRequestException({ error: 'invalid', message: 'A delegate caller needs its orchestrator (of: <projectId>/<sessionId>) and its id' });
       this.validateConversation(pid, sid);
-      // An unsigned delegate keeps the delegate rules (inferred only, its
-      // orchestrator's entities only) and is marked in the actor.
+      // An unsigned delegate is treated as an unsigned agent (owner, 2026-11-19):
+      // inferred only, owner null on create; the actor still names the delegate.
       const signed = this.signed(req, `delegate:${id}@${pid}/${sid}`, delegateSubject(id, pid, sid));
-      return { kind: 'delegate', actor: `delegate${signed ? '' : ' (unsigned)'} · set · ${id} of ${pid}/${sid} · ${reason}`.slice(0, 300), via: 'bridge', projectId: pid, sessionId: sid, ...(signed ? {} : { unsigned: true }) };
+      if (!signed) return { kind: 'agent', actor: `agent (unsigned) · set · delegate ${id} of ${pid}/${sid} · ${reason}`.slice(0, 300), via: 'bridge', projectId: pid, sessionId: sid, unsigned: true };
+      return { kind: 'delegate', actor: `delegate · set · ${id} of ${pid}/${sid} · ${reason}`.slice(0, 300), via: 'bridge', projectId: pid, sessionId: sid };
     }
     if (body.callerProjectId !== undefined || body.callerSessionId !== undefined) {
       const pid = body.callerProjectId, sid = body.callerSessionId;

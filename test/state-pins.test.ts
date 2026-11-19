@@ -175,7 +175,7 @@ describe('routes', () => {
     expect(ctl().pins('project:q').pins).toHaveLength(1);
     expect(ctl().pins(undefined, 'release:r').pins.map((p: any) => p.scopeKey)).toEqual(['project:q']);
   });
-  it('an agent pins only into its own project or space, and only when signed', () => {
+  it('an agent pins only into its own project or space, signed or not', () => {
     rec('release:r', { backend: { value: 'abc' } });
     const c = ctl();
     const req = { headers: { 'x-x056-caller': 'p/s', 'x-x056-caller-sig': callerSig(dir, convSubject('p', 's')) } } as any;
@@ -184,8 +184,9 @@ describe('routes', () => {
     const e = err(() => c.pin({ scope: 'project:q', entityId: 'release:r', pinned: true, callerProjectId: 'p', callerSessionId: 's' }, req));
     expect(e.getStatus()).toBe(403);
     expect(e.getResponse().error).toBe('scope_not_allowed');
-    const u = err(() => c.pin({ scope: 'project:p', entityId: 'release:r', pinned: false, callerProjectId: 'p', callerSessionId: 's' }));
-    expect([u.getStatus(), u.getResponse().error]).toEqual([403, 'unsigned_caller']);
+    // Unsigned (owner, 2026-11-19): allowed, same scope limit.
+    expect(c.pin({ scope: 'project:p', entityId: 'release:r', pinned: false, callerProjectId: 'p', callerSessionId: 's' }).pins.filter((x: any) => x.scopeKey === 'project:p')).toHaveLength(0);
+    expect(err(() => c.pin({ scope: 'project:q', entityId: 'release:r', pinned: true, callerProjectId: 'p', callerSessionId: 's' })).getStatus()).toBe(403);
     const d = err(() => c.pin({ scope: 'space:other', entityId: 'release:r', pinned: true, delegate: { of: 'p/s', id: 'd1' } }));
     expect(d.getStatus()).toBe(403);
   });

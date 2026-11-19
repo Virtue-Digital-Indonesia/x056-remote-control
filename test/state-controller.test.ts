@@ -154,15 +154,20 @@ describe('signed caller identity (phase 2)', () => {
     expect(err(() => ctl.set(body as any, { headers: {} } as any)).getResponse().error).toBe('unsigned_caller');
     expect(ctl.set(body as any, signed()).entity.fields.statement.evidence![0].verified).toBe(true);
   });
-  it('delegate: signed for its own subject; unsigned is marked and still bound by delegate rules', () => {
+  it('delegate: signed for its own subject; unsigned is treated as an unsigned agent', () => {
     ctl.set(svc({ callerProjectId: 'p', callerSessionId: 'orch' }) as any, signed('p', 'orch'));
-    const body = (rev: number, v: string) => svc({ expectedRevision: rev, delegate: { of: 'p/orch', id: 'd1' }, from: 'orch', fields: { health: { value: v, basis: 'inferred' } } });
+    const body = (rev: number, v: string, extra: Record<string, unknown> = {}) => svc({ expectedRevision: rev, delegate: { of: 'p/orch', id: 'd1' }, from: 'orch', fields: { health: { value: v, basis: 'inferred' } }, ...extra });
     expect(ctl.set(body(1, 'a') as any, delegateReq('d1')).entity.fields.health.by).toBe('delegate · set · d1 of p/orch · seen');
-    // A signature for another delegate id does not count.
+    // A signature for another delegate id does not count: unsigned agent, delegate still named.
     const other = { headers: { 'x-x056-caller': 'delegate:d1@p/orch', 'x-x056-caller-sig': callerSig(dir, delegateSubject('d2', 'p', 'orch')) } } as any;
-    expect(ctl.set(body(2, 'b') as any, other).entity.fields.health.by).toBe('delegate (unsigned) · set · d1 of p/orch · seen');
+    expect(ctl.set(body(2, 'b') as any, other).entity.fields.health.by).toBe('agent (unsigned) · set · delegate d1 of p/orch · seen');
     // A conversation signature is not a delegate signature.
-    expect(ctl.set(body(3, 'c') as any, signed('p', 'orch')).entity.fields.health.by).toMatch(/^delegate \(unsigned\)/);
+    expect(ctl.set(body(3, 'c') as any, signed('p', 'orch')).entity.fields.health.by).toMatch(/^agent \(unsigned\) · set · delegate d1/);
+    // As an unsigned agent it may create (owner null), which a signed delegate may not, but still only inferred.
+    const created = ctl.set(body(0, 'x', { id: 'service:by-unsigned-delegate' }) as any, { headers: {} } as any).entity;
+    expect([created.owner, created.fields.health.basis]).toEqual([null, 'inferred']);
+    const observedTry = err(() => ctl.set(svc({ id: 'service:by-unsigned-delegate', expectedRevision: 1, delegate: { of: 'p/orch', id: 'd1' }, from: 'orch', fields: { health: { value: 'y', basis: 'observed', evidence: [{ kind: 'url', ref: 'https://x' }] } } }) as any, { headers: {} } as any));
+    expect(observedTry.getStatus()).toBe(403);
   });
   it('the operator and /mcp paths are unchanged', () => {
     expect(ctl.set(observed({ callerProjectId: undefined, callerSessionId: undefined }) as any, { headers: {} } as any).entity.fields.health.by).toMatch(/^operator/);
