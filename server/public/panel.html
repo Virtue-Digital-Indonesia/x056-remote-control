@@ -162,6 +162,12 @@
   .copybtn { display: inline-flex; align-items: center; gap: 4px; background: none; border: none; color: var(--faint); cursor: pointer; font: inherit; font-size: 11px; padding: 0; }
   .copybtn:hover { color: var(--accent); }
   .copybtn.done { color: var(--accent); }
+  /* Code blocks: the copy button sits in the corner, shown on hover or focus and always on touch screens. */
+  .code-block { position: relative; margin: 0 0 11px; }
+  .code-block > pre { margin: 0; }
+  .code-block > .copybtn { position: absolute; top: 6px; right: 6px; padding: 3px 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; opacity: 0; transition: opacity .12s; }
+  .code-block:hover > .copybtn, .code-block:focus-within > .copybtn, .code-block > .copybtn:focus-visible, .code-block > .copybtn.done { opacity: 1; }
+  @media (hover: none) { .code-block > .copybtn { opacity: 1; } }
   .modelmark { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 6px auto 16px; font-size: 11px; color: var(--faint); }
   .modelmark .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
   .modelmark b { color: var(--muted); font-weight: 600; }
@@ -3626,6 +3632,13 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     var root = document.createDocumentFragment(), lines = text.split('\n'), i = 0, m, para = [];
     function flush() { if (!para.length) return; var p = document.createElement('p'); p.appendChild(renderInline(para.join('\n'))); root.appendChild(p); para.length = 0; }
     function splitRow(l) { l = l.trim(); if (l.charAt(0) === '|') l = l.slice(1); if (l.charAt(l.length - 1) === '|') l = l.slice(0, -1); return l.split('|').map(function (s) { return s.trim(); }); }
+    // A fenced block with its copy button. Its own function, so each button closes over its own text (var in the loop is shared).
+    function codeBlock(text) {
+      var block = document.createElement('div'); block.className = 'code-block';
+      var pre = document.createElement('pre'), code = document.createElement('code'); code.textContent = text; pre.appendChild(code); block.appendChild(pre);
+      var cb = copyButton(function () { return text; }); cb.title = 'Copy code'; cb.setAttribute('aria-label', 'Copy code'); block.appendChild(cb);
+      return block;
+    }
     // A GFM table starts at line k: a |row| followed by a separator of dashes/colons.
     function tableAt(k) { return /^\s*\|.*\|\s*$/.test(lines[k] || '') && k + 1 < lines.length && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[k + 1]) && lines[k + 1].indexOf('-') >= 0; }
     // Reads the table starting at lines[i] (leading indentation is ignored, so a table inside a list item works) and advances i.
@@ -3673,7 +3686,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     }
     while (i < lines.length) {
       var line = lines[i];
-      if (/^```/.test(line)) { flush(); var buf = []; i++; while (i < lines.length && !/^```/.test(lines[i])) { buf.push(lines[i]); i++; } i++; var pre = document.createElement('pre'); var code = document.createElement('code'); code.textContent = buf.join('\n'); pre.appendChild(code); root.appendChild(pre); continue; }
+      if (/^```/.test(line)) { flush(); var buf = []; i++; while (i < lines.length && !/^```/.test(lines[i])) { buf.push(lines[i]); i++; } i++; root.appendChild(codeBlock(buf.join('\n'))); continue; }
       if ((m = /^(#{1,3})\s+(.*)$/.exec(line))) { flush(); var h = document.createElement('h' + (m[1].length + 2)); h.appendChild(renderInline(m[2])); root.appendChild(h); i++; continue; }
       // GFM table: header row + separator row of dashes/colons
       if (tableAt(i)) { flush(); root.appendChild(readTable()); continue; }
