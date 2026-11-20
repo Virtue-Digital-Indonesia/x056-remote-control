@@ -12,7 +12,7 @@ export interface CodexCatalogEntry { slug: string; efforts?: string[] }
 
 export declare function checkNewConversationChoice(
   input: NewConversationChoiceInput | undefined,
-  opts?: { codexModels?: CodexCatalogEntry[]; mapCodex?: (model: string, effort: string) => { model: string; effort: string }; teamField?: string; titleField?: string; codexList?: CodexCatalogEntry[] },
+  opts?: { codexModels?: CodexCatalogEntry[]; mapCodex?: (model: string, effort: string) => { model: string; effort: string }; codexLine?: (model: string) => string[]; teamField?: string; titleField?: string; codexList?: CodexCatalogEntry[] },
 ): { ok: true; choice: NewConversationChoice } | { ok: false; problems: string[]; message: string };
 
 export declare function newConversationMessage(what: string, provider: string | undefined, codexModels: CodexCatalogEntry[] | undefined, teamField?: string, titleField?: string): string;

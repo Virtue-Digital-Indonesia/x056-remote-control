@@ -108,6 +108,27 @@ describe('the validator', () => {
     expect(message(() => requireNewConversationChoice({ ...CLAUDE_FULL, title: undefined }, CATALOG, 'team', 'name'))).toContain('name: the conversation\'s title, 1-120 characters');
   });
 
+  it('accepts an id when any model of its line is offered, while a new model rolls out', () => {
+    const ok = (model: string, effort: string, catalog: typeof CATALOG) => requireNewConversationChoice({ provider: 'codex', model, effort, team: false, title: 'T' }, catalog).model;
+    // No account offered GPT-6.2 yet: the 6.1 id (and the newer one, which runs as 6.1) still pass.
+    const before = [{ slug: 'gpt-6.1-sol', efforts: ['low', 'high'] }, { slug: 'gpt-6-astra', efforts: ['low', 'high', 'ultra'] }];
+    expect(ok('gpt-6.1-sol', 'high', before)).toBe('gpt-6.1-sol');
+    expect(ok('gpt-6-sol', 'high', before)).toBe('gpt-6-sol');
+    expect(ok('gpt-6.2-sol', 'high', before)).toBe('gpt-6.2-sol');
+    expect(ok('gpt-6-astra', 'ultra', before)).toBe('gpt-6-astra');
+    // The effort is checked against the model that is offered.
+    expect(message(() => ok('gpt-6.1-sol', 'ultra', before))).toContain('invalid effort "ultra" for gpt-6.1-sol');
+    // Once offered, both the new id and the old one (mapped forward) pass.
+    const after = [{ slug: 'gpt-6.2-sol', efforts: ['low', 'high', 'ultra'] }];
+    expect(ok('gpt-6.2-sol', 'ultra', after)).toBe('gpt-6.2-sol');
+    expect(ok('gpt-6.1-sol', 'ultra', after)).toBe('gpt-6.1-sol');
+    // A line nobody offers, or an unknown id, is still refused, and the list names what is accepted.
+    const refused = message(() => ok('gpt-6-astra', 'high', after));
+    expect(refused).toContain('invalid model "gpt-6-astra" for codex');
+    expect(refused).toContain('Codex models (efforts): gpt-6.2-sol (low|high|ultra).');
+    expect(message(() => ok('gpt-9-imaginary', 'high', before))).toContain('invalid model "gpt-9-imaginary" for codex');
+  });
+
   it('accepts concrete choices, full Claude ids and legacy Codex ids that map forward', () => {
     expect(requireNewConversationChoice(CLAUDE_FULL, CATALOG)).toEqual(CLAUDE_FULL);
     // Trimmed; exactly 120 characters is allowed.

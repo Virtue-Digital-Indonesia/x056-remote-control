@@ -118,6 +118,34 @@ describe('CodexAdvisor.consult', () => {
 });
 
 describe('SessionManager: the ChatGPT advisor end to end', () => {
+  it('consults with the newest astra the consulting account has, not the fleet\'s newest', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'x056-adva-')), stateDir = join(dir, 'state');
+    mkdirSync(stateDir, { recursive: true });
+    const catalog = (name: string, slugs: string[]) => {
+      mkdirSync(join(dir, name), { recursive: true });
+      writeFileSync(join(dir, name, 'models_cache.json'), JSON.stringify({ models: slugs.map((slug) => ({ slug, visibility: 'list', supported_reasoning_levels: ['low', 'high'].map((effort) => ({ effort })) })) }));
+    };
+    catalog('e', ['gpt-6.2-astra', 'gpt-6-astra']);
+    catalog('g', ['gpt-6-astra']);
+    AccountRegistry.init(join(stateDir, 'accounts.json'), [
+      { name: 'e', configDir: join(dir, 'e'), provider: 'codex' },
+      { name: 'g', configDir: join(dir, 'g'), provider: 'codex' },
+    ]);
+    const mgr = new SessionManager({ stateDir, workspaceRoot: dir });
+    const argv: { dir: string; args: string[] }[] = [];
+    const exec: AdvisorExec = async (configDir, args) => { argv.push({ dir: configDir, args }); return fakeExec({ verdict: 'proceed', advice: 'Fine.' })(configDir, args, 1000); };
+    (mgr as unknown as { codexAdvisorService: CodexAdvisor }).codexAdvisorService = new CodexAdvisor(stateDir, exec);
+    const run = (mgr as unknown as { runCodexAdvisor: (pid: string, sid: string, t: string, tr: string, acct: string) => Promise<{ model: string }> }).runCodexAdvisor.bind(mgr);
+    const onG = await run('p1', 's-00000062', 'plan', 't', 'g');
+    expect(argv[0].dir).toBe(join(dir, 'g'));
+    expect(argv[0].args[argv[0].args.indexOf('-m') + 1]).toBe('gpt-6-astra');
+    expect(onG.model).toBe('gpt-6-astra');
+    const onE = await run('p1', 's-00000062', 'plan', 't', 'e');
+    expect(argv[1].args[argv[1].args.indexOf('-m') + 1]).toBe('gpt-6.2-astra');
+    expect(argv[1].args).toContain('model_reasoning_effort=high');
+    expect(onE.model).toBe('gpt-6.2-astra');
+  });
+
   it('steers mid-turn advice into the running turn and queues ONE follow-up after done', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'x056-advm-')), stateDir = join(dir, 'state');
     mkdirSync(stateDir, { recursive: true });

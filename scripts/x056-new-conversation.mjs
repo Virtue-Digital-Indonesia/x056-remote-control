@@ -32,6 +32,11 @@ const isAuto = (v) => typeof v === 'string' && v.trim().toLowerCase() === 'auto'
  * look like a Codex id and the effort is checked against a generic list.
  * `opts.mapCodex(model, effort)`: maps a legacy Codex id forward before the
  * catalog lookup (the gateway passes `currentCodexPrefs`).
+ * `opts.codexLine(model)`: every id in that model's line, newest first (the
+ * gateway passes `currentCodexModel` + `olderCodexModels`). A new model reaches
+ * accounts plan by plan, so a requested id is valid when its forward-mapped id
+ * OR any id of its line is in the catalog; each turn then runs on the newest
+ * one its account has. Without it only the mapped id is looked up.
  * `opts.teamField`: how the caller names the team flag, for the message.
  * `opts.titleField`: how the caller names the title (create_chat: `name`).
  * `opts.codexList`: a catalog used only to LIST Codex choices in the message
@@ -75,11 +80,12 @@ export function checkNewConversationChoice(input, opts = {}) {
     if (modelOk && (CLAUDE_ALIAS.test(model) || CLAUDE_FULL_ID.test(model))) invalid.push(`model ${JSON.stringify(model)} for codex (that is a Claude model)`);
     else if (modelOk && catalog) {
       const mapped = opts.mapCodex ? opts.mapCodex(model, effort || '').model : model;
-      const entry = catalog.length ? catalog.find((m) => m.slug === mapped) : undefined;
+      const line = [mapped, ...(opts.codexLine ? opts.codexLine(model) : [])];
+      const entry = catalog.length ? line.map((id) => catalog.find((m) => m.slug === id)).find(Boolean) : undefined;
       if (catalog.length ? !entry : !CODEX_SHAPE.test(model)) invalid.push(`model ${JSON.stringify(model)} for codex`);
       else if (effortOk) {
         const levels = entry?.efforts?.length ? entry.efforts : CODEX_FALLBACK_EFFORTS;
-        if (!levels.includes(effort)) invalid.push(`effort ${JSON.stringify(effort)} for ${mapped}`);
+        if (!levels.includes(effort)) invalid.push(`effort ${JSON.stringify(effort)} for ${entry?.slug ?? mapped}`);
       }
     }
   }

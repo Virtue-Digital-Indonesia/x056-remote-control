@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { getAdapter } from '../src/adapters/registry.js';
-import { currentCodexPrefs } from '../src/codex-model-policy.js';
+import { currentCodexModel, currentCodexPrefs, olderCodexModels } from '../src/codex-model-policy.js';
 import { checkNewConversationChoice, type CodexCatalogEntry, type NewConversationChoice, type NewConversationChoiceInput } from '../scripts/x056-new-conversation.mjs';
 
 export type { NewConversationChoice } from '../scripts/x056-new-conversation.mjs';
@@ -30,9 +30,12 @@ export function codexCatalog(configDirs: string[], now = Date.now()): CodexCatal
   return models;
 }
 
+/** Every id in `model`'s line, newest first. */
+const codexLine = (model: string): string[] => { const current = currentCodexModel(model); return [current, ...olderCodexModels(current)]; };
+
 /** Throws a 400 listing what is missing or invalid and every valid choice. */
 export function requireNewConversationChoice(input: NewConversationChoiceInput, codexModels: CodexCatalogEntry[], teamField = 'team', titleField = 'title'): NewConversationChoice {
-  const out = checkNewConversationChoice(input, { codexModels, mapCodex: currentCodexPrefs, teamField, titleField });
+  const out = checkNewConversationChoice(input, { codexModels, mapCodex: currentCodexPrefs, codexLine, teamField, titleField });
   if (!out.ok) throw new BadRequestException(out.message);
   return out.choice;
 }

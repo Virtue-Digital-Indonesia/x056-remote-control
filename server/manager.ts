@@ -2631,10 +2631,14 @@ export class SessionManager {
     const codexAccounts = this.registry().list().filter((a) => a.provider === 'codex');
     const acct = codexAccounts.find((a) => a.name === account) ?? codexAccounts.find((a) => a.state?.kind === 'ok') ?? codexAccounts[0];
     const offered = getAdapter('codex').listModels?.(codexAccounts.map((a) => a.configDir)) ?? [];
-    const model = offered.find((m) => /astra/i.test(m.slug))?.slug ?? offered[0]?.slug ?? 'gpt-6-astra';
+    const fleetModel = offered.find((m) => /astra/i.test(m.slug))?.slug ?? offered[0]?.slug ?? 'gpt-6-astra';
+    // The fleet list names the newest model ANY account has; the consulting
+    // account may not have it yet, so it runs the newest one of that line it does.
+    const run = acct ? codexTurnForAccount(acct.configDir, fleetModel, 'high') : { model: fleetModel, effort: 'high' };
+    const model = run.model ?? fleetModel, effort = run.effort ?? 'high';
     let c: AdvisorConsult;
     if (!acct) c = { at: new Date().toISOString(), sessionId: sid, trigger, model, latencyMs: 0, delivered: 'none', error: 'No ChatGPT account to run the advisor on' };
-    else c = await this.codexAdvisor().consult(sid, { trigger, transcript, mainModel, model, effort: 'high', configDir: acct.configDir, account: acct.name });
+    else c = await this.codexAdvisor().consult(sid, { trigger, transcript, mainModel, model, effort, configDir: acct.configDir, account: acct.name });
     if (!c.error && (c.verdict === 'adjust' || c.verdict === 'concern')) {
       const note = `[Advisor · ${model}] ${c.advice}`;
       // An advisor steer is not human: it keeps the relay and self brakes.
