@@ -41,6 +41,29 @@ it('a Codex turn runs on the model the chosen account has, and says so', () => {
   expect(rows).toEqual([{ type: 'model_fallback', sessionId: 'sess-12345678', account: 'd', from: 'gpt-6.1-sol', to: 'gpt-6-sol', effort: 'ultra' }]);
 });
 
+// GPT-6.2-Sol (codex 0.171.0): an account offered only GPT-6.1-Sol runs it.
+it('a GPT-6.2-Sol turn falls back to GPT-6.1-Sol on an account without it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'x056-fallback-')); dirs.push(dir);
+  const fresh = join(dir, 'e'), old = join(dir, 'g');
+  catalog(fresh, ['gpt-6.2-sol', 'gpt-6.1-sol']);
+  catalog(old, ['gpt-6.1-sol']);
+  AccountRegistry.init(join(dir, 'accounts.json'), [
+    { name: 'e', configDir: fresh, provider: 'codex' },
+    { name: 'g', configDir: old, provider: 'codex' },
+  ]);
+  const mgr = new SessionManager({ stateDir: dir, workspaceRoot: dir });
+  const started: TurnOptions[] = [], rows: Record<string, unknown>[] = [];
+  const adapter = { id: 'codex', startTurn: (o: TurnOptions) => { started.push(o); return {} as never; } };
+  const m = mgr as unknown as { persistentCodex?: unknown; turnStarter: (a: unknown, l: unknown, s: string, w: (o: TurnOptions) => TurnOptions) => (o: TurnOptions) => unknown };
+  m.persistentCodex = undefined;
+  const start = m.turnStarter(adapter, { append: (r: Record<string, unknown>) => rows.push(r) }, 'sess-62', (o) => o);
+  const turn = { cwd: dir, sessionId: 'sess-62', mode: 'new', prompt: 'hi', model: 'gpt-6.2-sol', effort: 'high' } as TurnOptions;
+  start({ ...turn, configDir: fresh });
+  start({ ...turn, configDir: old });
+  expect(started.map((o) => o.model)).toEqual(['gpt-6.2-sol', 'gpt-6.1-sol']);
+  expect(rows).toEqual([{ type: 'model_fallback', sessionId: 'sess-62', account: 'g', from: 'gpt-6.2-sol', to: 'gpt-6.1-sol', effort: 'high' }]);
+});
+
 function tierCatalog(dir: string, tiers: Record<string, string[]>) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, 'models_cache.json'), JSON.stringify({ models: Object.entries(tiers).map(([slug, ids]) => ({ slug, visibility: 'list', service_tiers: ids.map((id) => ({ id, name: id, description: id + ' desc' })) })) }));

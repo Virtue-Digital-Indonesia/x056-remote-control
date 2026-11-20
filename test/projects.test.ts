@@ -98,9 +98,9 @@ describe('ProjectRegistry', () => {
     const [claude, codex] = saved.projects;
     expect(claude.model).toBe('opus');
     expect(claude.conversations.map((c) => c.model)).toEqual(['opus', 'sonnet', '', 'fable', 'fable', 'fable', 'fable']);
-    expect(codex.model).toBe('gpt-6.1-sol');
-    expect(codex.defaults?.work?.model).toBe('gpt-6.1-sol');
-    expect(codex.conversations.map((c) => c.model)).toEqual(['gpt-6.1-sol', 'gpt-5.6-terra', 'gpt-6-luna']);
+    expect(codex.model).toBe('gpt-6.2-sol');
+    expect(codex.defaults?.work?.model).toBe('gpt-6.2-sol');
+    expect(codex.conversations.map((c) => c.model)).toEqual(['gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna']);
   });
 });
 

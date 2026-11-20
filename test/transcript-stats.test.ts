@@ -165,6 +165,12 @@ describe('cost estimation', () => {
     expect(estimateCost(usage({ 'gpt-6-sol': { cacheRead: 1e6 } })).usd).toBeCloseTo(0.2);
   });
 
+  it('prices GPT-6.2 Sol, GPT-6.2 Astra and GPT-6.1 Terra at list price', () => {
+    const c = estimateCost(usage({ 'gpt-6.2-sol': { input: 1e6, output: 1e6, cacheRead: 1e6 }, 'gpt-6.2-astra': { input: 1e6, output: 1e6, cacheRead: 1e6 }, 'gpt-6.1-terra': { input: 1e6, output: 1e6, cacheRead: 1e6 } }));
+    expect(c.unpriced).toEqual([]);
+    expect(c.usd).toBeCloseTo((2 + 10 + 0.1) + (8 + 40 + 0.4) + (1 + 5 + 0.05));
+  });
+
   it('names an unpriced model instead of blanking the whole figure', () => {
     // One unknown model used to return null, hiding the cost of everything else.
     const c = estimateCost(usage({ 'claude-opus-5': { output: 1e6 }, 'claude-unknown-9': { output: 1e6 } }));

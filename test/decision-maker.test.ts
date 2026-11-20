@@ -465,8 +465,8 @@ describe('SessionManager: exactly one decision maker per conversation', () => {
     const decide = vi.spyOn(mgr.jev(), 'decide').mockImplementation(async (s, i) => ({ ...base(), provider: 'codex', sessionId: s, baseModel: i.currentModel, auto: i.auto, error: 'Jev unreachable' }));
     mgr.continueSession(p.id, sid, 'second', { model: '', effort: '' });
     await waitFor(() => calls.length === 2 && !mgr.snapshot().running);
-    expect(decide.mock.calls[0][1]).toMatchObject({ provider: 'codex', currentModel: 'gpt-5.6-terra', auto: { model: true, effort: true } });
-    expect(calls[1].model).toBe('gpt-5.6-terra');
+    expect(decide.mock.calls[0][1]).toMatchObject({ provider: 'codex', currentModel: 'gpt-6.1-terra', auto: { model: true, effort: true } });
+    expect(calls[1].model).toBe('gpt-6.1-terra');
     decide.mockImplementation(async (s, i) => ({ ...base(), provider: 'codex', sessionId: s, baseModel: i.currentModel, auto: i.auto, model: 'gpt-6-astra', effort: 'max', notes: ['model -> gpt-6-astra (auto)'] }));
     mgr.continueSession(p.id, sid, 'third', {});
     await waitFor(() => calls.length === 3 && !mgr.snapshot().running);

@@ -69,8 +69,8 @@ describe('GPT-6.1-Sol rolls out plan by plan', () => {
   });
 
   it('maps every older Sol forward and knows the line back', () => {
-    expect(currentCodexModel('gpt-5.6-sol')).toBe('gpt-6.1-sol');
-    expect(currentCodexModel('gpt-6-sol')).toBe('gpt-6.1-sol');
+    expect(currentCodexModel('gpt-5.6-sol')).toBe('gpt-6.2-sol');
+    expect(currentCodexModel('gpt-6-sol')).toBe('gpt-6.2-sol');
     expect(currentCodexModel('gpt-6-luna')).toBe('gpt-6-luna');
     expect(olderCodexModels('gpt-6.1-sol')).toEqual(['gpt-6-sol', 'gpt-5.6-sol']);
   });
@@ -89,5 +89,34 @@ describe('GPT-6.1-Sol rolls out plan by plan', () => {
   it('clamps an effort the fallback model does not support', () => {
     const offered = new Map([['gpt-6-sol', ['low', 'medium', 'high', 'max']]]);
     expect(codexTurnForAccount('/nowhere', 'gpt-6.1-sol', 'ultra', offered)).toEqual({ model: 'gpt-6-sol', effort: 'max' });
+  });
+});
+
+describe('GPT-6.2 Sol, GPT-6.2 Astra and GPT-6.1 Terra (codex 0.171.0)', () => {
+  it('maps saved older models forward to the newest in each line', () => {
+    expect(currentCodexModel('gpt-6.1-sol')).toBe('gpt-6.2-sol');
+    expect(currentCodexModel('gpt-6-sol')).toBe('gpt-6.2-sol');
+    expect(currentCodexModel('gpt-5.6-sol')).toBe('gpt-6.2-sol');
+    expect(currentCodexModel('gpt-6-astra')).toBe('gpt-6.2-astra');
+    expect(currentCodexModel('gpt-5.6-terra')).toBe('gpt-6.1-terra');
+    expect(olderCodexModels('gpt-6.2-sol')).toEqual(['gpt-6.1-sol', 'gpt-6-sol', 'gpt-5.6-sol']);
+    expect(olderCodexModels('gpt-6.2-astra')).toEqual(['gpt-6-astra']);
+    expect(olderCodexModels('gpt-6.1-terra')).toEqual(['gpt-5.6-terra']);
+  });
+
+  it('hides each predecessor once any account offers its successor, keeps it until then', () => {
+    const fresh = home(['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.1-terra', 'gpt-5.6-terra']);
+    const old = home(['gpt-6.1-sol', 'gpt-6-astra', 'gpt-5.6-terra'], 60_000);
+    expect(codexAdapter.listModels!([fresh, old]).map(m => m.slug)).toEqual(['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra']);
+    expect(codexAdapter.listModels!([old]).map(m => m.slug)).toEqual(['gpt-6.1-sol', 'gpt-6-astra', 'gpt-5.6-terra']);
+  });
+
+  it('runs a turn on the newest predecessor an account has', () => {
+    const old = home(['gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-astra', 'gpt-5.6-terra']);
+    expect(codexTurnForAccount(old, 'gpt-6.2-sol', 'medium')).toEqual({ model: 'gpt-6.1-sol', effort: 'medium' });
+    expect(codexTurnForAccount(old, 'gpt-6.2-astra', 'medium')).toEqual({ model: 'gpt-6-astra', effort: 'medium' });
+    expect(codexTurnForAccount(old, 'gpt-6.1-terra', 'medium')).toEqual({ model: 'gpt-5.6-terra', effort: 'medium' });
+    const fresh = home(['gpt-6.2-sol', 'gpt-6.1-sol']);
+    expect(codexTurnForAccount(fresh, 'gpt-6.2-sol', 'medium')).toEqual({ model: 'gpt-6.2-sol', effort: 'medium' });
   });
 });

@@ -182,21 +182,21 @@ describe('SessionManager', () => {
     expect(mgr.conversationRunPrefs(project.id, sid).model).toBe('fable');
   });
 
-  it.each([['gpt-5.6-sol', 'gpt-6.1-sol'], ['gpt-6-sol', 'gpt-6.1-sol'], ['gpt-5.6-luna', 'gpt-6-luna']])('retires %s at dispatch and on saved preference resolution', async (oldModel, model) => {
+  it.each([['gpt-5.6-sol', 'gpt-6.2-sol'], ['gpt-6-sol', 'gpt-6.2-sol'], ['gpt-6.1-sol', 'gpt-6.2-sol'], ['gpt-6-astra', 'gpt-6.2-astra'], ['gpt-5.6-terra', 'gpt-6.1-terra'], ['gpt-5.6-luna', 'gpt-6-luna']])('retires %s at dispatch and on saved preference resolution', async (oldModel, model) => {
     const { mgr, calls } = fixture(COMPLETED);
     const project = mgr.createProject('Retired models', undefined, 'codex');
     const sid = mgr.start('start', undefined, { model: oldModel, effort: 'ultra' }, project.id);
     await waitFor(() => !mgr.snapshot().running);
-    expect(calls[0]).toMatchObject({model, effort:model === 'gpt-6.1-sol' ? 'ultra' : 'max'});
+    expect(calls[0]).toMatchObject({model, effort:model === 'gpt-6-luna' ? 'max' : 'ultra'});
     mgr.setConversationRunPrefs(project.id, sid, {model:oldModel, effort:'ultra'});
-    expect(mgr.conversationRunPrefs(project.id, sid)).toEqual({model, effort:model === 'gpt-6.1-sol' ? 'ultra' : 'max'});
+    expect(mgr.conversationRunPrefs(project.id, sid)).toEqual({model, effort:model === 'gpt-6-luna' ? 'max' : 'ultra'});
   });
 
   it.each(['claude', 'codex'] as const)('MCP sends preserve the target %s model across siblings, approval, queues and restart', async (provider) => {
     const { mgr, calls, stateDir, dir } = fixture(COMPLETED, { delayMs: 80 });
     const project = mgr.createProject('Models', undefined, provider);
-    const first = provider === 'codex' ? 'gpt-6.1-sol' : 'fable';
-    const second = provider === 'codex' ? 'gpt-6-astra' : 'opus';
+    const first = provider === 'codex' ? 'gpt-6.2-sol' : 'fable';
+    const second = provider === 'codex' ? 'gpt-6.2-astra' : 'opus';
     const target = mgr.start('target', undefined, { model:first, effort:'high' }, project.id);
     await waitFor(() => !mgr.snapshot().running);
     const sibling = mgr.start('sibling', undefined, { model:second, effort:'low' }, project.id);
@@ -256,14 +256,14 @@ describe('SessionManager', () => {
   it('saves Speed on a ChatGPT conversation, sends it per turn, and keeps it through a queue and approval; Claude refuses it', async () => {
     const { mgr, calls } = fixture(COMPLETED, { delayMs: 80 });
     const cx = mgr.createProject('Speed', undefined, 'codex');
-    const sid = mgr.start('first', undefined, { model: 'gpt-6.1-sol', effort: 'high' }, cx.id);
+    const sid = mgr.start('first', undefined, { model: 'gpt-6.2-sol', effort: 'high' }, cx.id);
     await waitFor(() => !mgr.snapshot().running);
     expect(calls[0].speed).toBeUndefined();
     mgr.setConversationRunPrefs(cx.id, sid, { speed: 'ultrafast' });
     expect(mgr.conversationRunPrefs(cx.id, sid)).toMatchObject({ speed: 'ultrafast' });
     expect(mgr.listConversations(cx.id).find((c) => c.sessionId === sid)?.speed).toBe('ultrafast');
-    mgr.setConversationRunPrefs(cx.id, sid, { model: 'gpt-6-astra' }); // fields not named stay
-    expect(mgr.conversationRunPrefs(cx.id, sid)).toMatchObject({ model: 'gpt-6-astra', speed: 'ultrafast' });
+    mgr.setConversationRunPrefs(cx.id, sid, { model: 'gpt-6.2-astra' }); // fields not named stay
+    expect(mgr.conversationRunPrefs(cx.id, sid)).toMatchObject({ model: 'gpt-6.2-astra', speed: 'ultrafast' });
     mgr.continueSession(cx.id, sid, 'second');
     expect(calls.at(-1)?.speed).toBe('ultrafast');
     // Busy now: the queued turn keeps what it was sent with, and an explicit off beats the saved one.

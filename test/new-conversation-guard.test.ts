@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 const CATALOG = [
-  { slug: 'gpt-6.1-sol', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
+  { slug: 'gpt-6.2-sol', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] },
   { slug: 'gpt-6-luna', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
 ];
 const CLAUDE_FULL = { provider: 'claude', model: 'opus', effort: 'high', team: true, title: 'Login rework' };
@@ -71,7 +71,7 @@ describe('the validator', () => {
     expect(message(() => requireNewConversationChoice({}, CATALOG))).toBe(
       'New conversation needs explicit choices: missing provider, model, effort, team, title. provider: claude|codex. '
       + 'Claude models: fable, opus, sonnet, haiku (or a full claude-* id). Claude efforts: low, medium, high, xhigh, max, ultracode. '
-      + 'Codex models (efforts): gpt-6.1-sol (low|medium|high|xhigh|max|ultra), gpt-6-luna (low|medium|high|xhigh|max). team: true|false (agent team). '
+      + 'Codex models (efforts): gpt-6.2-sol (low|medium|high|xhigh|max|ultra), gpt-6-luna (low|medium|high|xhigh|max). team: true|false (agent team). '
       + 'title: the conversation\'s title, 1-120 characters on one line (kept; never auto-retitled).');
     for (const field of ['provider', 'model', 'effort', 'team', 'title'] as const) {
       const { [field]: _, ...rest } = CLAUDE_FULL;
@@ -92,7 +92,7 @@ describe('the validator', () => {
     expect(message(() => requireNewConversationChoice({ ...CLAUDE_FULL, effort: 'ultra' }, CATALOG))).toContain('invalid effort "ultra" for claude');
     const codex = message(() => requireNewConversationChoice({ provider: 'codex', model: 'opus', effort: 'high', team: false }, CATALOG));
     expect(codex).toContain('invalid model "opus" for codex (that is a Claude model)');
-    expect(codex).toContain('Codex models (efforts): gpt-6.1-sol');
+    expect(codex).toContain('Codex models (efforts): gpt-6.2-sol');
     expect(codex).not.toContain('Claude models');
     expect(message(() => requireNewConversationChoice({ provider: 'codex', model: 'gpt-9-imaginary', effort: 'high', team: false }, CATALOG))).toContain('invalid model "gpt-9-imaginary" for codex');
     expect(message(() => requireNewConversationChoice({ provider: 'codex', model: 'gpt-6-luna', effort: 'ultra', team: false }, CATALOG))).toContain('invalid effort "ultra" for gpt-6-luna');
@@ -115,7 +115,8 @@ describe('the validator', () => {
     expect(requireNewConversationChoice({ ...CLAUDE_FULL, title: 'a'.repeat(120) }, CATALOG).title).toHaveLength(120);
     expect(requireNewConversationChoice({ provider: 'claude', model: 'claude-opus-5-5', effort: 'ultracode', team: false, title: 'T' }, CATALOG).model).toBe('claude-opus-5-5');
     expect(requireNewConversationChoice({ provider: 'claude', model: 'opus[1m]', effort: 'max', team: false, title: 'T' }, CATALOG).model).toBe('opus[1m]');
-    // gpt-6-sol is hidden from the picker once its successor is offered; it maps to gpt-6.1-sol.
+    // gpt-6-sol and gpt-6.1-sol are hidden from the picker once their successor is offered; they map to gpt-6.2-sol.
+    expect(requireNewConversationChoice({ provider: 'codex', model: 'gpt-6.1-sol', effort: 'high', team: true, title: 'T' }, CATALOG).model).toBe('gpt-6.1-sol');
     expect(requireNewConversationChoice({ provider: 'codex', model: 'gpt-6-sol', effort: 'ultra', team: true, title: 'T' }, CATALOG).provider).toBe('codex');
     // No catalog cached anywhere yet: a Codex-shaped id and a generic effort pass.
     expect(requireNewConversationChoice({ provider: 'codex', model: 'gpt-7', effort: 'high', team: false, title: 'T' }, []).model).toBe('gpt-7');
@@ -142,7 +143,7 @@ describe('send_message to a NEW conversation (/api/conversations/send without se
     expect(await asyncMessage(api.conversationSend({ ...base, helpers: undefined }))).toContain('helpers.team: true|false (agent team).');
     expect(await asyncMessage(api.conversationSend({ ...base, model: 'gpt-6.1-sol' }))).toContain('invalid model "gpt-6.1-sol" for claude');
     expect(await asyncMessage(api.conversationSend({ ...base, effort: 'ultra' }))).toContain('invalid effort "ultra" for claude');
-    expect(await asyncMessage(api.conversationSend({ ...base, provider: 'codex', model: 'gpt-6.1-sol', effort: 'ultracode' }))).toContain('invalid effort "ultracode" for gpt-6.1-sol');
+    expect(await asyncMessage(api.conversationSend({ ...base, provider: 'codex', model: 'gpt-6.2-sol', effort: 'ultracode' }))).toContain('invalid effort "ultracode" for gpt-6.2-sol');
     expect(await asyncMessage(api.conversationSend({ ...base, title: '  ' }))).toContain('invalid title (empty after trimming)');
     expect(await asyncMessage(api.conversationSend({ ...base, title: 'x'.repeat(121) }))).toContain('invalid title (at most 120 characters)');
     expect(await asyncMessage(api.conversationSend({ ...base, title: 'line one\nline two' }))).toContain('invalid title (one line, no control characters)');
@@ -165,18 +166,18 @@ describe('send_message to a NEW conversation (/api/conversations/send without se
 
   it('approval mode: the choice is stored on the approval and replayed when approved', async () => {
     const f = fixture(), api = controller(f);
-    const out = await api.conversationSend({ projectId: 'p1', prompt: 'fresh thread', provider: 'codex', model: 'gpt-6.1-sol', effort: 'xhigh', helpers: { team: false }, title: 'Fresh thread' });
+    const out = await api.conversationSend({ projectId: 'p1', prompt: 'fresh thread', provider: 'codex', model: 'gpt-6.2-sol', effort: 'xhigh', helpers: { team: false }, title: 'Fresh thread' });
     expect(out.mode).toBe('approval');
     const approval = f.manager.listMcpApprovals()[0];
-    expect(approval).toMatchObject({ provider: 'codex', model: 'gpt-6.1-sol', effort: 'xhigh', helpers: { team: false }, title: 'Fresh thread' });
+    expect(approval).toMatchObject({ provider: 'codex', model: 'gpt-6.2-sol', effort: 'xhigh', helpers: { team: false }, title: 'Fresh thread' });
     expect(f.calls).toHaveLength(0);
     const decided = f.manager.decideMcpApproval(approval.id, true)!;
     await waitFor(() => f.calls.length === 1);
     expect(f.calls[0].adapter?.id).toBe('codex');
-    expect(f.calls[0]).toMatchObject({ model: 'gpt-6.1-sol', effort: 'xhigh' });
+    expect(f.calls[0]).toMatchObject({ model: 'gpt-6.2-sol', effort: 'xhigh' });
     expect(f.calls[0].codexConfig).toBeUndefined();
     const conv = f.manager.listConversations('p1').find((c) => c.sessionId === decided.resultSessionId)!;
-    expect(conv).toMatchObject({ provider: 'codex', model: 'gpt-6.1-sol', effort: 'xhigh', title: 'Fresh thread', titleOrigin: 'manual' });
+    expect(conv).toMatchObject({ provider: 'codex', model: 'gpt-6.2-sol', effort: 'xhigh', title: 'Fresh thread', titleOrigin: 'manual' });
     expect(conv.helpers?.team).toBeFalsy();
   });
 

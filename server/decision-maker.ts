@@ -39,7 +39,7 @@ export const CLAUDE_CANDIDATES: JevCandidate[] = [
 /** What "Auto model" runs when the picker cannot decide: the house defaults,
  *  a balanced everyday model rather than the frontier one each CLI would pick.
  *  The panel's AUTO_MODEL is the same table. */
-export const AUTO_MODEL: Record<'claude' | 'codex', string> = { claude: 'sonnet', codex: 'gpt-5.6-terra' };
+export const AUTO_MODEL: Record<'claude' | 'codex', string> = { claude: 'sonnet', codex: 'gpt-6.1-terra' };
 
 export const CLAUDE_DEFAULT_EFFORT: Record<string, string> = {
   opus: 'medium', 'claude-opus-5-5': 'medium', sonnet: 'medium', 'claude-sonnet-5-5': 'medium', 'claude-sonnet-5': 'high', fable: 'medium', 'claude-fable-5-2': 'medium', 'claude-fable-5-1': 'high',
