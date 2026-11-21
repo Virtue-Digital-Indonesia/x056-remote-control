@@ -953,6 +953,10 @@ export class ApiController {
       const problem = proj?.cwd ? gitRootProblem(proj.cwd) : 'this project has no working directory';
       if (problem) throw new BadRequestException(`worktree: ${problem}`);
     }
+    // A Chat continues its one conversation here; a provider or model meant for
+    // a new conversation gets told to use create_chat, not "not compatible".
+    const chatProblem = this.manager.chatContinueProblem(body.projectId, body.sessionId, { provider: body.provider as ProviderId | undefined, model: body.model, effort: body.effort, speed: body.speed as TurnRunOptions['speed'] });
+    if (chatProblem) throw new BadRequestException(chatProblem);
     // Confirms a relay checkpoint (every RELAY_HOP_LIMIT hops); ignored when none is due.
     const relay = { ...opts, confirmRelay: body.confirmRelay === true };
     try { this.manager.validateConversationRunPrefs(body.projectId, body.sessionId, opts); if (body.helpers) this.manager.checkHelperPatch(body.helpers); }
@@ -975,6 +979,7 @@ export class ApiController {
         // 409 (not sent), with a body the MCP tools read as a question to
         // answer rather than a failure: see relayCheckpointConflict.
         if (err instanceof RelayCheckpointError) throw relayCheckpointConflict(err);
+        if (err instanceof BusyError) throw new ConflictException('that conversation has a turn running; try again when it ends');
         throw err;
       }
     }

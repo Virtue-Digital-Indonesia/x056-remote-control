@@ -35,13 +35,13 @@ const CATALOG = [
 ];
 const CLAUDE_FULL = { provider: 'claude', model: 'opus', effort: 'high', team: true, title: 'Login rework' };
 
-function fixture(opts: { spaces?: boolean } = {}) {
+function fixture(opts: { spaces?: boolean; catalog?: typeof CATALOG } = {}) {
   const dir = mkdtempSync(join(realpathSync(tmpdir()), 'x056-ncg-')); dirs.push(dir);
   const stateDir = join(dir, 'state'), work = join(dir, 'work');
   mkdirSync(stateDir, { recursive: true }); mkdirSync(work, { recursive: true });
   mkdirSync(join(dir, 'cfg-a')); mkdirSync(join(dir, 'cfg-cx'));
   // The Codex account's catalog, as its CLI caches it.
-  writeFileSync(join(dir, 'cfg-cx', 'models_cache.json'), JSON.stringify({ models: CATALOG.map((m) => ({ slug: m.slug, display_name: m.slug, visibility: 'list', supported_reasoning_levels: m.efforts.map((effort) => ({ effort })) })) }));
+  writeFileSync(join(dir, 'cfg-cx', 'models_cache.json'), JSON.stringify({ models: (opts.catalog ?? CATALOG).map((m) => ({ slug: m.slug, display_name: m.slug, visibility: 'list', supported_reasoning_levels: m.efforts.map((effort) => ({ effort })) })) }));
   const reg = AccountRegistry.init(join(stateDir, 'accounts.json'), [
     { name: 'a', configDir: join(dir, 'cfg-a') },
     { name: 'cx', configDir: join(dir, 'cfg-cx'), provider: 'codex' },
@@ -324,6 +324,57 @@ describe('create_chat (/api/chats)', () => {
     const chat = chats.create({ requestId: 'ncg-chat-0004', provider: 'claude', model: 'opus', effort: 'high', team: false, name: 'Spaces chat', mcp: true });
     expect(chat.name).toBe('Spaces chat');
     expect(f.manager.listConversations(chat.id)[0]).toMatchObject({ title: 'Spaces chat', titleOrigin: 'manual' });
+  });
+});
+
+describe('send_message into a Chat project without sessionId (continues its one conversation)', () => {
+  const ASTRA = [...CATALOG, { slug: 'gpt-6.2-astra', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }];
+  const CHAT_HINT = 'This project is a Chat: a send without session_id continues its one Claude conversation ("Fable notes"). To start a new conversation, call create_chat with name, provider, model, effort and team.';
+  const claudeChat = (f: ReturnType<typeof fixture>) => new ChatsController(f.manager).create({ requestId: 'ncg-chat-cont-01', provider: 'claude', model: 'fable', effort: 'high', team: false, name: 'Fable notes', mcp: true });
+
+  it('a Codex provider or model meant for a new conversation gets told to use create_chat (never a 500)', async () => {
+    const f = fixture({ catalog: ASTRA }), api = controller(f);
+    f.manager.setMcpSendMode('auto');
+    const chat = claudeChat(f);
+    // The caller is usually this very Chat, mid-turn: it used to reach start() -> BusyError -> 500.
+    vi.spyOn(f.manager as unknown as { sessionBusy(s: string): boolean }, 'sessionBusy').mockReturnValue(true);
+    const base = { projectId: chat.id, prompt: 'start a codex one', title: 'Codex side', helpers: { team: true }, from: chat.lastSessionId };
+    expect(await asyncMessage(api.conversationSend({ ...base, provider: 'codex', model: 'gpt-6.2-astra', effort: 'xhigh' }))).toBe(CHAT_HINT);
+    // The two retries that answered 500: model omitted, and model/effort "auto".
+    expect(await asyncMessage(api.conversationSend({ ...base, provider: 'codex', effort: 'xhigh' }))).toBe(CHAT_HINT);
+    expect(await asyncMessage(api.conversationSend({ ...base, provider: 'codex', model: 'auto', effort: 'auto' }))).toBe(CHAT_HINT);
+    // A Codex model with no provider says the same.
+    expect(await asyncMessage(api.conversationSend({ ...base, model: 'gpt-6.2-astra' }))).toBe(CHAT_HINT);
+    expect((f.manager.queues()[chat.id] ?? [])).toEqual([]);
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it('a valid continue into a BUSY Chat queues instead of a 500', async () => {
+    const f = fixture(), api = controller(f);
+    f.manager.setMcpSendMode('auto');
+    const chat = claudeChat(f);
+    vi.spyOn(f.manager as unknown as { sessionBusy(s: string): boolean }, 'sessionBusy').mockReturnValue(true);
+    const out = await api.conversationSend({ projectId: chat.id, prompt: 'note this', from: chat.lastSessionId, effort: 'xhigh' });
+    expect(out).toMatchObject({ mode: 'auto', sessionId: chat.lastSessionId, queued: true });
+    expect((f.manager.queues()[chat.id] ?? [])).toHaveLength(1);
+  });
+
+  it('a normal continue (same provider, fitting model or none) still runs on the Chat\'s conversation', async () => {
+    const f = fixture(), api = controller(f);
+    f.manager.setMcpSendMode('auto');
+    const chat = claudeChat(f);
+    const out = await api.conversationSend({ projectId: chat.id, prompt: 'hello again', provider: 'claude', model: 'opus' });
+    expect(out).toMatchObject({ mode: 'auto', sessionId: chat.lastSessionId, queued: false });
+    await waitFor(() => f.calls.length === 1);
+    expect(f.calls[0]).toMatchObject({ sessionId: chat.lastSessionId, model: 'opus' });
+    expect(f.manager.listConversations(chat.id)).toHaveLength(1);
+  });
+
+  it('create_chat with codex / gpt-6.2-astra / xhigh / team passes the guard and makes a Codex chat', () => {
+    const f = fixture({ catalog: ASTRA }), chats = new ChatsController(f.manager);
+    const chat = chats.create({ requestId: 'ncg-chat-astra-1', name: 'Astra side', provider: 'codex', model: 'gpt-6.2-astra', effort: 'xhigh', team: true, mcp: true });
+    expect(chat.provider).toBe('codex');
+    expect(f.manager.listConversations(chat.id)[0]).toMatchObject({ provider: 'codex', model: 'gpt-6.2-astra', effort: 'xhigh', helpers: { team: true }, title: 'Astra side' });
   });
 });
 

@@ -2478,6 +2478,26 @@ export class SessionManager {
     return !sessionId && this.projects().get(projectId)?.kind !== 'chat';
   }
 
+  /** A send with no sessionId into a Chat continues its ONE conversation. When
+   *  the caller's provider, model, effort or speed cannot run there, it almost
+   *  certainly meant to start a new conversation: say so (and point at
+   *  create_chat) instead of a bare "not compatible". Undefined = fine. */
+  chatContinueProblem(projectId: string, sessionId: string | undefined, prefs: Pick<TurnRunOptions, 'model' | 'effort' | 'speed' | 'provider'>): string | undefined {
+    const proj = this.projects().get(projectId);
+    if (sessionId || proj?.kind !== 'chat' || !proj.lastSessionId) return undefined;
+    const sid = proj.lastSessionId;
+    const current = this.projects().conversationProvider(projectId, sid);
+    let mismatch = (prefs.provider === 'claude' || prefs.provider === 'codex') && prefs.provider !== current;
+    if (!mismatch) {
+      try { this.validateConversationRunPrefs(projectId, sid, { model: prefs.model, effort: prefs.effort, speed: prefs.speed }); }
+      catch (err) { mismatch = /not compatible|only available/.test((err as Error).message); }
+    }
+    if (!mismatch) return undefined;
+    const title = proj.conversations?.find((c) => c.sessionId === sid)?.title ?? proj.name;
+    return `This project is a Chat: a send without session_id continues its one ${current === 'codex' ? 'ChatGPT' : 'Claude'} conversation ("${title}"). `
+      + 'To start a new conversation, call create_chat with name, provider, model, effort and team.';
+  }
+
   /** The new-conversation guard (server/new-conversation-guard.ts) against this
    *  gateway's live Codex catalog. Throws a 400 naming what is missing or wrong
    *  and every valid choice. */
@@ -4357,6 +4377,13 @@ export class SessionManager {
     // Where this message sits in an AI-to-AI chain. `from` is the conversation
     // whose turn is making the call; absent means a human, a scheduled job, or
     // an external client is the origin, which starts a fresh chain.
+    // A Chat's send with no sessionId continues its one conversation: address
+    // it like any existing one, so a busy Chat (often the caller itself)
+    // queues instead of start() throwing BusyError (an HTTP 500).
+    if (!sessionId) {
+      const chat = this.projects().get(projectId);
+      if (chat?.kind === 'chat' && chat.lastSessionId) sessionId = chat.lastSessionId;
+    }
     const hop = this.nextRelayHop(opts.from);
     this.relayCheckpoint(hop, opts.confirmRelay);
     if (sessionId) this.clearSelfQueueStreak(sessionId);
