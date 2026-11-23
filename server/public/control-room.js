@@ -985,11 +985,13 @@ window.createControlRoom = function (engine) {
     const k = a.state?.kind;
     if (k === 'unauthenticated') return a.signingIn ? { k: 'signing', word: 'Signing in', rank: 3 } : { k: 'out', word: 'Signed out', rank: 2 };
     if (a.paused) return { k: 'paused', word: 'Paused', rank: 7 };
+    // Not ready beats ok: a row that reads Ready while the router skips it is a lie.
+    if (a.notReadyReason) return { k: 'prep', word: 'Preparing', rank: 5 };
     if (k === 'limited') return { k: 'rest', word: 'Resting', rank: 4 };
     if (k === 'ok') return a.active ? { k: 'serving', word: 'Serving', rank: 0 } : { k: 'ready', word: 'Ready', rank: 1 };
-    return a.notReadyReason ? { k: 'prep', word: 'Preparing', rank: 5 } : { k: 'unk', word: 'Not checked yet', rank: 6 };
+    return { k: 'unk', word: 'Not checked yet', rank: 6 };
   }
-  const lgReady = a => a.state?.kind === 'ok' && !a.paused;
+  const lgReady = a => a.state?.kind === 'ok' && !a.paused && !a.notReadyReason;
   const lgNeedsYou = a => a.state?.kind === 'unauthenticated' && !a.signingIn;
   const lgTone = (a, w, bind) => (w.pct >= 100 || (a.state?.kind === 'limited' && w === bind)) ? 'full' : w.pct >= 80 ? 'warn' : '';
   const lgBar = (pct, tone) => `<span class="lg-bar ${tone}" aria-hidden="true"><i style="width:${pct}%"></i></span>`;
@@ -1050,6 +1052,13 @@ window.createControlRoom = function (engine) {
         <span class="lg-c lg-act">${lead}<button type="button" class="lg-kebab" data-lg="menu" data-n="${esc(a.name)}" aria-haspopup="menu" aria-label="More actions for ${esc(name)}">${ic('more')}</button></span>
       </div>${open ? lgDetail(a, st) : ''}</li>`;
   }
+  // Why the router skips this account now (explain() reasons from the server), only when it says something
+  // the status word does not already say.
+  function lgWhy(a, st) {
+    const own = { out: 'Sign-in required', signing: 'Sign-in required', paused: 'Account is paused', prep: a.notReadyReason, rest: 'Usage limit has not reset' }[st.k];
+    const why = (a.skipReasons || []).filter(r => r !== own);
+    return why.length ? `<dt>Not used because</dt><dd class="lg-err">${why.map(esc).join('; ')}</dd>` : '';
+  }
   function lgDetail(a, st) {
     const wins = lgWindows(a), bind = lgBinding(a, wins), n = esc(a.name);
     const winRows = wins.length ? wins.map(w => `<li class="${w === bind ? 'is-bind' : ''}"><span class="lg-dl">${esc(w.label)}${w === bind ? ' <em>binds</em>' : ''}</span>${lgBar(w.expired ? 0 : w.pct, lgTone(a, w, bind))}<span class="lg-dp">${w.expired ? '—' : w.pct + '%'}</span><span class="lg-dr">${w.expired ? 'Window reset ' + esc(lgAgo(w.reset)) + ', awaiting update' : Number.isFinite(w.reset) ? 'resets ' + esc(lgClock(w.reset)) + ' · ' + esc(lgUntil(w.reset)) : 'Reset time not reported'}</span></li>`).join('') : '<li class="lg-none">No usage windows reported</li>';
@@ -1073,7 +1082,7 @@ window.createControlRoom = function (engine) {
     acts.push(b('remove', 'Remove account', 'danger'));
     return `<div class="lg-detail" id="lg-d-${n}" role="region" aria-label="${esc(accountName(a))} details">
       <div><h4>Usage windows</h4><ul class="lg-dwins">${winRows}</ul>${lifted}</div>
-      <div><h4>Usage reading</h4><dl class="lg-kv"><dt>Read</dt><dd>${a.quotaAt ? esc(lgAgo(a.quotaAt)) : 'Not yet'}${a.quotaStale ? ' <span class="lg-tag">stale</span>' : ''}</dd>${a.quotaError ? `<dt>Last error</dt><dd class="lg-err">${esc(String(a.quotaError).slice(0, 160))}</dd>` : ''}${a.quotaRetryAt ? `<dt>Next try</dt><dd>${esc(lgUntil(a.quotaRetryAt))}</dd>` : ''}${a.notReadyReason ? `<dt>Not ready</dt><dd>${esc(a.notReadyReason)}</dd>` : ''}</dl></div>
+      <div><h4>Usage reading</h4><dl class="lg-kv"><dt>Read</dt><dd>${a.quotaAt ? esc(lgAgo(a.quotaAt)) : 'Not yet'}${a.quotaStale ? ' <span class="lg-tag">stale</span>' : ''}</dd>${a.quotaError ? `<dt>Last error</dt><dd class="lg-err">${esc(String(a.quotaError).slice(0, 160))}</dd>` : ''}${a.quotaRetryAt ? `<dt>Next try</dt><dd>${esc(lgUntil(a.quotaRetryAt))}</dd>` : ''}${a.notReadyReason ? `<dt>Not ready</dt><dd>${esc(a.notReadyReason)}</dd>` : ''}${lgWhy(a, st)}</dl></div>
       <div><h4>Account</h4><dl class="lg-kv"><dt>Provider</dt><dd>${esc(providerName(a.provider))}${a.plan ? ' · ' + esc(a.plan) : ''}</dd><dt>Account id</dt><dd><code>${n}</code></dd>${a.provider === 'claude' ? `<dt>Sign-in</dt><dd>${signIn}</dd>` : ''}<dt>Capacity</dt><dd>${a.reservePercent ? 'keeps ' + esc(a.reservePercent) + '% in reserve' : 'no reserve'} · ${a.maxConcurrent ? 'max ' + esc(a.maxConcurrent) + ' at once' : 'no concurrency cap'}</dd><dt>Activity</dt><dd>${esc(period)}</dd>${credits ? `<dt>Credits</dt><dd>${credits}</dd>` : ''}</dl></div>
       <div class="lg-actions">${acts.join('')}</div></div>`;
   }

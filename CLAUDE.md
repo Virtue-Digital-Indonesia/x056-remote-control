@@ -294,6 +294,30 @@ failover happens to land on the right one — which reads as "randomly broken":
   /api/accounts/baseline` shows that baseline and which accounts lag; `POST
   /api/accounts/provision` re-applies it.
 
+- **Availability loop, age rule, self-healing (2026-11-23).** Usage probes
+  used to run only when something polled `GET /api/accounts`, so a reading
+  could age with nobody looking and routing kept acting on it.
+  `server/usage-probes.ts` (`UsageProbes`) now owns the readings, TTL (Claude
+  90 s, Codex 5 min), backoff and in-flight dedupe for both the route and
+  `server/availability-loop.ts`, which ticks every 60 s (first tick 15 s after
+  boot): the STALEST due account of each provider, one probe at a time, at most
+  one Claude and one Codex spawn per tick. An account whose limit ended after its
+  last reading (stored `until` or a window reset) is due at once (recovery
+  check). Skipped: paused, signed out, `notReadyReason` (Codex indexing),
+  backoff, a live Codex process pushing limits. `X056_AVAILABILITY_LOOP=off`
+  stops it; under vitest or the browser fixture it needs `=on`.
+  **Age rule** (`QUOTA_MAX_AGE_MS`, 4x TTL: Claude 6 min, Codex 20 min): a 100%
+  reading older than that no longer benches an account (`quotaLimit`,
+  `explain`), it is "recheck me". A stored `limited` from a real limit event
+  holds until its `until`. **Self-healing**: `unauthenticated` is cleared by a
+  successful usage probe (credentials still present) and by a completed turn
+  (`AccountRegistry.markProven`, also clears `unknown` and an estimated or
+  elapsed `limited`; a real future limit stays while the reading says 100%). A
+  real sign-out (no tokens) stays, since its probe never runs or fails. Codex
+  `AUTH_RE` no longer matches a bare "401" or "sign in". Ledger: a row with a
+  `notReadyReason` reads Preparing even when ok; rows carry `skipReasons`
+  (router `explain()`), shown in the detail as "Not used because".
+
 - **Login expiry warning (2026-11-13).** A Claude login ends when its OAuth
   REFRESH token reaches its lifetime; the CLI then empties the tokens in
   `.credentials.json` and the account is signed out (j and n, 10-12 Nov).

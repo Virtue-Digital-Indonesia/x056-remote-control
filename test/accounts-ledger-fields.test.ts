@@ -68,6 +68,9 @@ describe('GET /api/accounts ledger fields', () => {
       const rows = await controller(dir).accounts() as Row[];
       expect(rows.find((r) => r.name === 'a')?.notReadyReason).toBe(CODEX_INDEXING_REASON);
       expect('notReadyReason' in rows.find((r) => r.name === 'b')!).toBe(false);
+      // the router's own skip reasons ride along, only where there are some
+      expect((rows.find((r) => r.name === 'a') as { skipReasons?: string[] }).skipReasons).toContain(CODEX_INDEXING_REASON);
+      expect('skipReasons' in rows.find((r) => r.name === 'b')!).toBe(false);
     } finally { markCodexHomePreparing(a, false); }
   });
 

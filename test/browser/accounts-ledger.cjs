@@ -22,7 +22,7 @@ const accounts = () => [
   row('c8', { quota: claude(40, 90), quotaStale: true, quotaAt: Date.now() - 5 * 86400000 }),
   row('g1', { provider: 'codex', providerLabel: 'ChatGPT', active: true, plan: 'Pro', quota: { windows: [{ label: '5-hour', utilization: 0.4, resetsAt: iso(sec() + H) }, { label: '7-day', utilization: 0.1, resetsAt: iso(sec() + 86400) }] } }),
   row('g2', { provider: 'codex', providerLabel: 'ChatGPT', state: { kind: 'limited', until: sec() + 3 * H, estimated: true }, quota: null }),
-  row('g3', { provider: 'codex', providerLabel: 'ChatGPT', state: { kind: 'unknown' }, notReadyReason: 'Indexing the shared session store', quota: null }),
+  row('g3', { provider: 'codex', providerLabel: 'ChatGPT', state: { kind: 'ok' }, notReadyReason: 'Indexing the shared session store', skipReasons: ['Indexing the shared session store', 'Concurrent-task limit reached'], quota: null }),
 ];
 (async () => {
   const browser = await playwright.chromium.launch({ headless: true, args: ['--no-sandbox'] });
@@ -102,6 +102,12 @@ const accounts = () => [
     }
     await item('c3').locator('.lg-row').click({ position: { x: 20, y: 8 } });
     assert.equal(await item('c3').locator('.lg-detail').count(), 0, 'a second click closes it');
+    // a row the router skips for a reason the status word does not give says why in its detail; an ok row never reads Ready then
+    await item('g3').locator('[data-lg=toggle]').click();
+    const why = await item('g3').locator('.lg-detail').textContent();
+    assert.match(why, /Not used because/); assert.match(why, /Concurrent-task limit reached/);
+    assert.doesNotMatch(why.replace(/Indexing the shared session store/, ''), /Indexing the shared session store;/, 'the status word is not repeated');
+    await item('g3').locator('[data-lg=toggle]').click();
     await item('c3').locator('[data-lg=toggle]').focus(); await page.keyboard.press('Enter');
     assert.equal(await item('c3').locator('[data-lg=toggle]').getAttribute('aria-expanded'), 'true', 'keyboard opens it');
     await page.keyboard.press('Enter');
