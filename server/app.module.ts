@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { Module } from '@nestjs/common';
 import { APP_GUARD, Reflector } from '@nestjs/core';
 import { AuthGuard } from './auth.guard.js';
-import { ApiController, STATE_DIR, PUSH_SERVICE, PRESENCE, READ_STATE, LIVE_ACTIVITIES, WEBAUTHN_SERVICE, SESSION_STORE, PLUGIN_MANAGER, MCP_SERVER_MANAGER } from './api.controller.js';
+import { ApiController, USAGE_PROBES, STATE_DIR, PUSH_SERVICE, PRESENCE, READ_STATE, LIVE_ACTIVITIES, WEBAUTHN_SERVICE, SESSION_STORE, PLUGIN_MANAGER, MCP_SERVER_MANAGER } from './api.controller.js';
 import { SessionManager } from './manager.js';
 import { AccountRegistry } from '../src/accounts.js';
 import { PushService } from './push.js';
@@ -39,6 +39,8 @@ import { McpOAuth } from './mcp-oauth.js';
 import { McpOAuthController, MCP_OAUTH } from './mcp-oauth.controller.js';
 import { WebAuthnService, SessionStore } from './webauthn.js';
 import { LoginExpiryMonitor } from './login-expiry.js';
+import { UsageProbes } from './usage-probes.js';
+import { AvailabilityLoop } from './availability-loop.js';
 import { STORAGE_SWEEPER, StorageApprovers, StorageSweeper, type StorageSweeperOptions } from './storage-sweeper.js';
 import { StorageController, STORAGE_APPROVERS } from './storage.controller.js';
 import { DiagnosticsController, DIAGNOSTICS_STATE_DIR } from './loop-watchdog.js';
@@ -222,6 +224,11 @@ export function buildModule(cfg: GatewayConfig): unknown {
   // Warn before a Claude login's refresh token runs out (reads .credentials.json only).
   const loginExpiry = new LoginExpiryMonitor({ stateDir: cfg.stateDir, accounts: () => AccountRegistry.load(join(cfg.stateDir, 'accounts.json')).list(), emit: (k, d) => manager.broadcast(k, d) });
   loginExpiry.start();
+  // Usage readings shared by the panel's request path and a background loop that
+  // keeps routing's view of every account fresh (X056_AVAILABILITY_LOOP=off stops it).
+  const usageProbes = new UsageProbes(cfg.stateDir);
+  const availability = new AvailabilityLoop({ stateDir: cfg.stateDir, probes: usageProbes, onChange: () => manager.broadcast('accounts', {}) });
+  availability.start();
 
   // Claude Design's browser login, per account. Must outlive a turn: the
   // operator authorizes in a browser and pastes a code back.
@@ -288,10 +295,11 @@ export function buildModule(cfg: GatewayConfig): unknown {
       { provide: OAUTH_STORE, useValue: oauth },
       { provide: OAUTH_DEPS, useValue: { sessions, token: cfg.token } },
       { provide: STATE_DIR, useValue: cfg.stateDir },
+      { provide: USAGE_PROBES, useValue: usageProbes },
       { provide: DIAGNOSTICS_STATE_DIR, useValue: cfg.stateDir },
       { provide: APP_GUARD, useFactory: (reflector: Reflector) => new AuthGuard(cfg.token, sessions, reflector, oauth), inject: [Reflector] },
     ],
   })
-  class AppModule { onModuleDestroy(): void { mcpOAuth.stop(); storage.stop(); loginExpiry.stop(); manager.bot().stop(); } }
+  class AppModule { onModuleDestroy(): void { mcpOAuth.stop(); storage.stop(); loginExpiry.stop(); availability.stop(); manager.bot().stop(); } }
   return AppModule;
 }

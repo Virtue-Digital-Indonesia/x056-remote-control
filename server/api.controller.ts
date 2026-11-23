@@ -33,11 +33,10 @@ import {
   Res,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { AccountRegistry, ROUTING_STRATEGIES, type Account, type RoutingStrategy } from '../src/accounts.js';
-import { TokenExpiredError, UsageRateLimitedError, UsageShapeError } from '../src/quota.js';
-import { codexProcessLive, liveCodexUsage } from '../src/codex-live-usage.js';
+import { UsageProbes, QUOTA_AUTH_BACKOFF_MS, isUsageAuthError, quotaTtl } from './usage-probes.js';
 import { CODEGRAPH, CodegraphClient } from './codegraph.js';
 import { cleanMemorySource } from './memory-sources.js';
 import { MEMORY_WRITER, MemoryWriter } from './memories.js';
@@ -153,6 +152,7 @@ function hasAttachments(body: SendBody): boolean {
 // param types via reflection. Explicit @Inject tokens sidestep that:
 // they rely only on `experimentalDecorators`, which esbuild does support.
 export const STATE_DIR = Symbol('x056-state-dir');
+export const USAGE_PROBES = Symbol('x056-usage-probes');
 export const PUSH_SERVICE = Symbol('x056-push-service');
 export const PRESENCE = Symbol('x056-presence');
 export const READ_STATE = Symbol('x056-read-state');
@@ -192,32 +192,7 @@ function relayReceipt(r: RelayReceipt): RelayReceipt {
 const HISTORY_MESSAGES_MAX_PAGES = 20;
 const HISTORY_MESSAGES_MAX_ROWS = 5000;
 const isMessageRow = (r: HistoryEntry): boolean => r.role === 'user' || r.role === 'assistant';
-const QUOTA_TTL_MS = 90_000;
-/** A Codex reading is a spawned app-server (a fork on the main thread), so it
- *  is refreshed at most this often -- and not at all while a live process of
- *  the account pushes its limits. */
-const CODEX_QUOTA_TTL_MS = 5 * 60_000;
-/** A live Codex process that has pushed no limits for this long is probed anyway. */
-const CODEX_LIVE_SILENT_MS = 30 * 60_000;
-/** An expired or revoked token does not fix itself within a minute; retrying
- *  every poll only burns an HTTPS call or a spawn per account per minute. */
-export const QUOTA_AUTH_BACKOFF_MS = 20 * 60_000;
-const quotaTtl = (provider: string): number => (provider === 'codex' ? CODEX_QUOTA_TTL_MS : QUOTA_TTL_MS);
-const USAGE_AUTH_RE = /\b401\b|unauthor|unauthenticated|token (has )?expired|not logged in|please (run )?.*login|sign in|no OAuth token|credentials unreadable|invalid api key|refresh token/i;
-/** A usage failure that only a re-login cures (backed off 20 minutes). A
- *  timeout or a crashed probe is not one, whatever its stderr said. */
-export function isUsageAuthError(err: unknown): boolean {
-  if (err instanceof TokenExpiredError) return true;
-  const message = (err as Error)?.message ?? '';
-  if (/^codex app-server (timed out|exited before answering)/.test(message)) return false;
-  return USAGE_AUTH_RE.test(message);
-}
-/** Changes when an account signs in again (its credentials file is rewritten). */
-function credentialsStamp(configDir: string): string {
-  return ['.credentials.json', 'auth.json'].map((f) => {
-    try { const st = statSync(join(configDir, f)); return `${st.mtimeMs}:${st.size}`; } catch { return '-'; }
-  }).join('|');
-}
+export { QUOTA_AUTH_BACKOFF_MS, isUsageAuthError };
 
 /** How quiet a subagent's transcript may go and still count as running. */
 const LIVE_SUBAGENT_MS = 10 * 60_000;
@@ -234,18 +209,8 @@ export function codexBrief(s: { task?: string; nickname?: string; agentPath?: st
 
 @Controller('api')
 export class ApiController {
-  // The oauth usage endpoint rate-limits aggressively; cache per account and
-  // serve last-known-good on upstream failures so browser polling never
-  // multiplies into upstream 429s.
-  private readonly quotaCache = new Map<string, { at: number; quota: unknown }>();
-  // While this holds a future timestamp for an account, upstream is not called
-  // at all — repeated polling during a rate-limit window would only extend it.
-  private readonly quotaBackoffUntil = new Map<string, number>();
-  // One background usage refresh per account at a time, shared by every caller.
-  private readonly quotaRefreshing = new Map<string, Promise<void>>();
-  // Why the last refresh failed; `credStamp` lets a re-login end an auth backoff.
-  private readonly quotaFailure = new Map<string, { message: string; auth: boolean; credStamp?: string }>();
-
+  /** Usage readings, shared with the background availability loop. */
+  private readonly probes: UsageProbes;
   private deliveries: DeliveryStore;
   private readonly sessionTimerReader = new SessionTimerReader();
   private sessionTimerSnapshot?: { at: number; value: unknown };
@@ -271,8 +236,9 @@ export class ApiController {
     @Optional() @Inject(READ_STATE) private readonly readState?: ReadState,
     @Optional() @Inject(LIVE_ACTIVITIES) private readonly liveActivities?: LiveActivities,
     @Optional() @Inject(MCP_OAUTH) private readonly mcpOAuth?: McpOAuth,
+    @Optional() @Inject(USAGE_PROBES) probes?: UsageProbes,
   ) {
-    this.loadQuotaCache();
+    this.probes = probes ?? new UsageProbes(stateDir);
     this.deliveries=manager.deliveries();
   }
 
@@ -296,35 +262,6 @@ export class ApiController {
       throw new BadRequestException((error as Error).message);
     }
   }
-  private quotaCacheFile(): string {
-    return join(this.stateDir, 'quota-cache.json');
-  }
-
-  /** The oauth usage endpoint rate-limits aggressively and can stay down for a
-   *  while — without this, every deploy's container restart wipes the in-memory
-   *  cache and blanks out every account's usage bars for as long as upstream
-   *  happens to be unavailable, even though nothing about the account changed. */
-  private loadQuotaCache(): void {
-    try {
-      const raw = JSON.parse(readFileSync(this.quotaCacheFile(), 'utf8')) as Record<string, { at: number; quota: unknown }>;
-      for (const [name, entry] of Object.entries(raw)) this.quotaCache.set(name, entry);
-    } catch {
-      // no cache on disk yet (fresh install) — nothing to load
-    }
-  }
-
-  private saveQuotaCache(): void {
-    try {
-      mkdirSync(this.stateDir, { recursive: true });
-      const file = this.quotaCacheFile();
-      writeFileSync(file + '.tmp', JSON.stringify(Object.fromEntries(this.quotaCache)));
-      renameSync(file + '.tmp', file);
-    } catch {
-      // best-effort — losing the persisted cache only means a future restart
-      // falls back to the old in-memory-only behavior, not a correctness issue
-    }
-  }
-
   /** Derive the RP id + origin the browser used, validated against an allowlist
    *  (the production host, plus localhost for dev/e2e) so WebAuthn can't be
    *  driven for some other origin. */
@@ -1822,7 +1759,7 @@ export class ApiController {
     const nowMs = Date.now();
     const nowSec = Math.floor(nowMs / 1000);
     const accounts = registry.list();
-    this.foldLiveCodexUsage(accounts);
+    this.probes.foldLiveCodex(accounts);
     const signingIn = this.manager.signingInConfigDirs?.() ?? new Map<string, number>();
     const providers = [...new Set(accounts.map((a) => a.provider))];
     const activeByProvider = new Map(providers.map((p) => [p, registry.activeName(p)]));
@@ -1854,9 +1791,9 @@ export class ApiController {
       // plan) simply shows no usage bars — never an error.
       if (!adapter.fetchUsage) return { ...base, quota: null };
       // A signed-out account has no token to ask with: never call upstream.
-      if (!signedOut) this.refreshQuota(acct, nowMs);
-      const cached = this.quotaCache.get(acct.name);
-      const backoffUntil = this.quotaBackoffUntil.get(acct.name) ?? 0;
+      if (!signedOut) this.probes.refresh(acct, nowMs);
+      const cached = this.probes.cache.get(acct.name);
+      const backoffUntil = this.probes.backoffUntil.get(acct.name) ?? 0;
       const retry = nowMs < backoffUntil ? { quotaRetryAt: backoffUntil } : {};
       // Cached data never goes dark just because upstream is failing: keep the
       // last real reading with its age, marked stale, so the panel can say how
@@ -1864,86 +1801,34 @@ export class ApiController {
       if (cached) {
         const stale = nowMs - cached.at >= quotaTtl(acct.provider) || nowMs < backoffUntil;
         // The last failure rides along, so a reading stuck days old says why.
-        const failure = this.quotaFailure.get(acct.name);
+        const failure = this.probes.failure.get(acct.name);
         return { ...base, quota: cached.quota, quotaAt: cached.at, ...(stale ? { quotaStale: true } : {}), ...(stale && failure ? { quotaError: failure.message } : {}), ...retry };
       }
-      const failure = this.quotaFailure.get(acct.name);
+      const failure = this.probes.failure.get(acct.name);
       if (failure) return { ...base, quota: null, quotaError: failure.message, ...retry };
       return { ...base, quota: null };
     });
     // Badges and the next account from the same quota-aware routing decision,
     // over the in-memory readings (what quota-cache.json holds): no file read.
-    const quotaReadings = Object.fromEntries(this.quotaCache);
+    const quotaReadings = Object.fromEntries(this.probes.cache);
     const next = new Map(providers.map(p => [p, registry.peekActive(nowSec, p, this.manager.accountLoads(), { quotaReadings })?.name]));
+    // Why the router would skip an account right now (the same explain() the
+    // routing preview uses), so a row that looks fine but is not used says so.
+    const skips = new Map<string, string[]>();
+    for (const p of providers) {
+      try {
+        for (const c of registry.explain(nowSec, p, {}, { quotaReadings }).candidates) {
+          const why = c.reasons.filter((r) => r !== 'Conversation/account policy excludes this account');
+          if (why.length) skips.set(c.name, why);
+        }
+      } catch { /* a row without a reason is better than no rows */ }
+    }
     return rows.map(row => ({ ...row,
+      ...(skips.has(row.name) ? { skipReasons: skips.get(row.name) } : {}),
       ...(!('plan' in row) && typeof (row.quota as { planType?: unknown } | null)?.planType === 'string' ? { plan: (row.quota as { planType: string }).planType } : {}),
       state: row.state.kind === 'unauthenticated' ? row.state : displayState(row.provider, registry.effectiveState(row.name, nowSec, quotaReadings), quotaReadings[row.name]),
       nextUp: row.state.kind !== 'unauthenticated' && row.name === next.get(row.provider),
     }));
-  }
-
-  /** Start ONE background usage refresh for this account when it is due.
-   *  Concurrent callers share it through `quotaRefreshing`; nobody awaits it. */
-  private refreshQuota(acct: Account, nowMs: number): void {
-    const adapter = getAdapter(acct.provider);
-    if (!adapter.fetchUsage || this.quotaRefreshing.has(acct.name)) return;
-    if (nowMs < (this.quotaBackoffUntil.get(acct.name) ?? 0)) {
-      // An auth backoff ends early when the credentials file changes: a
-      // re-login must not show "usage unavailable" for 20 minutes.
-      const failure = this.quotaFailure.get(acct.name);
-      if (!failure?.auth || failure.credStamp === credentialsStamp(acct.configDir)) return;
-      this.quotaBackoffUntil.delete(acct.name);
-    }
-    const cached = this.quotaCache.get(acct.name);
-    if (cached && nowMs - cached.at < quotaTtl(acct.provider)) return;
-    // A live app-server of this account pushes its limits (foldLiveCodexUsage);
-    // probing beside it only costs a fork. Safety net: one that has gone
-    // silent on limits for 30 minutes is probed anyway.
-    if (acct.provider === 'codex' && cached && codexProcessLive(acct.configDir, nowMs) && nowMs - cached.at < CODEX_LIVE_SILENT_MS) return;
-    const name = acct.name;
-    const run = new Promise<void>((resolve) => setImmediate(resolve)) // after this response is written
-      .then(() => adapter.fetchUsage!(acct.configDir))
-      .then((quota) => {
-        this.quotaCache.set(name, { at: Date.now(), quota });
-        this.saveQuotaCache();
-        this.quotaBackoffUntil.delete(name);
-        this.quotaFailure.delete(name);
-      }, (err: unknown) => {
-        const auth = isUsageAuthError(err);
-        // A body of an unknown shape will not change in a minute: back off as long as for auth.
-        const backoffMs = err instanceof UsageRateLimitedError ? err.retryAfterMs : auth || err instanceof UsageShapeError ? QUOTA_AUTH_BACKOFF_MS : 60_000;
-        const retryAt = Date.now() + backoffMs;
-        this.quotaBackoffUntil.set(name, retryAt);
-        const message = err instanceof UsageRateLimitedError
-          ? `rate-limited upstream; retrying after ${new Date(retryAt).toISOString()}`
-          : (err as Error)?.message || String(err);
-        this.quotaFailure.set(name, { message, auth, ...(auth ? { credStamp: credentialsStamp(acct.configDir) } : {}) });
-      })
-      .catch(() => { /* a fire-and-forget refresh must never reject unhandled */ })
-      .finally(() => {
-        this.quotaRefreshing.delete(name);
-        hotCache.invalidate(`accounts\0${this.stateDir}`);
-      });
-    this.quotaRefreshing.set(name, run);
-  }
-
-  /** Readings pushed by live Codex app-servers (`account/rateLimits/updated`)
-   *  replace older cached ones, so an account in use is never probed. */
-  private foldLiveCodexUsage(accounts: Account[]): void {
-    let changed = false;
-    for (const acct of accounts) {
-      if (acct.provider !== 'codex') continue;
-      const live = liveCodexUsage(acct.configDir);
-      const cached = this.quotaCache.get(acct.name);
-      if (!live || (cached && cached.at >= live.at)) continue;
-      const prevCredits = (cached?.quota as { credits?: unknown } | undefined)?.credits;
-      const quota = !live.usage.credits && prevCredits ? { ...live.usage, credits: prevCredits } : live.usage;
-      this.quotaCache.set(acct.name, { at: live.at, quota });
-      this.quotaBackoffUntil.delete(acct.name);
-      this.quotaFailure.delete(acct.name);
-      changed = true;
-    }
-    if (changed) this.saveQuotaCache();
   }
 
   @Get('accounts/analytics')
