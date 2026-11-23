@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { quotaLimit, creditsCover, type QuotaReading } from './account-availability.js';
+import { quotaLimit, creditsCover, readingTooOld, type QuotaReading } from './account-availability.js';
 import type { ProviderId } from './provider.js';
 import { getAdapter } from './adapters/registry.js';
 
@@ -291,16 +291,20 @@ export class AccountRegistry {
       });
       const usedPercent = usage.length ? Math.max(...usage) : undefined;
       const onCredits = usedPercent !== undefined && usedPercent >= 100 && policy.allowCredits && creditsCover(provider, quota);
+      // A reading past its max age is not proof of anything: the loop re-probes it.
+      const old = !!reading && readingTooOld(provider, reading, now);
       if (
         usedPercent !== undefined &&
         usedPercent >= 100 &&
         !onCredits &&
+        !old &&
         !(a.quotaOverrideAt && reading.at <= a.quotaOverrideAt)
       )
         reasons.push('Applicable quota window is exhausted');
       if (
         a.reservePercent &&
         !context.useReserve &&
+        !old &&
         usedPercent !== undefined &&
         usedPercent >= 100 - a.reservePercent
       )
@@ -411,6 +415,21 @@ export class AccountRegistry {
   markOk(name: string): void {
     this.find(name).state = { kind: 'ok' };
     this.save();
+  }
+
+  /** A turn completed on this account, so it works NOW. Clears `unknown` and
+   *  `unauthenticated` (a mis-read auth failure, or a re-login nobody recorded),
+   *  and a `limited` whose end is our own guess or already past. A limit with a
+   *  real reset still ahead stays while the usage reading still says 100%.
+   *  Returns whether the state changed. */
+  markProven(name: string, now = Math.floor(Date.now() / 1000)): boolean {
+    const a = this.find(name);
+    const s = a.state;
+    if (s.kind === 'ok') return false;
+    if (s.kind === 'limited' && !s.estimated && s.until > now && this.quotaState(a, now)?.kind === 'limited') return false;
+    a.state = { kind: 'ok' };
+    this.save();
+    return true;
   }
 
   overrideLimit(name: string): void {

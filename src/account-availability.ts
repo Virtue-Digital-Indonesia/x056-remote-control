@@ -19,8 +19,21 @@ export function creditsCover(provider: ProviderId, quota: unknown): boolean {
   return provider === 'claude';
 }
 
+/** A reading older than this no longer benches an account by itself: it is
+ *  "unknown, needs a recheck" (the availability loop re-probes). Four times the
+ *  provider's refresh TTL (Claude 90 s, Codex 5 min), so a loop that probes one
+ *  account per provider per minute keeps every reading inside it. A stored
+ *  `limited` from a real limit event is unaffected and holds until its `until`. */
+export const QUOTA_MAX_AGE_MS: Record<ProviderId, number> = { claude: 4 * 90_000, codex: 4 * 5 * 60_000 };
+
+/** `now` in seconds, `reading.at` in ms. */
+export function readingTooOld(provider: ProviderId, reading: QuotaReading, now: number): boolean {
+  return now * 1000 - reading.at > (QUOTA_MAX_AGE_MS[provider] ?? 4 * 90_000);
+}
+
 export function quotaLimit(provider: ProviderId, reading: QuotaReading | undefined, now: number, allowCredits = false): { kind: 'limited'; until: number; estimated?: boolean } | null {
   if (!reading || !Number.isFinite(reading.at) || !reading.quota || typeof reading.quota !== 'object') return null;
+  if (readingTooOld(provider, reading, now)) return null;
   const q = reading.quota as Record<string, unknown>;
   if (allowCredits && creditsCover(provider, q)) return null;
   const windows = provider === 'codex' ? (Array.isArray(q.windows) ? q.windows : []) : [q.fiveHour, q.sevenDay];

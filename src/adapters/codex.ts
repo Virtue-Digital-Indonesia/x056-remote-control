@@ -93,7 +93,14 @@ function base(path: unknown): string {
 // exactly like a usage limit, and must fail over rather than surface as a
 // generic error.
 const LIMIT_RE = /rate.?limit|usage.?limit|quota|limit reached|limit_exceeded|too many requests|\b429\b|out of credits|add credits|insufficient[_ ]?(credits|quota|funds)/i;
-const AUTH_RE = /not logged in|unauthor|unauthenticated|\b401\b|please (run )?.*login|sign in|invalid api key|no api key/i;
+// Real auth failures only. A bare "401" or "sign in" also appears inside other
+// text (a tool's output, a URL, "sign in to the dashboard"), and a mis-read marks
+// the account signed out until a human fixes it. Shapes seen from codex: "401
+// Unauthorized: Missing bearer or basic authentication", "unexpected status 401",
+// "Your access token could not be refreshed ... Please log out and sign in
+// again", "Not logged in", "Please run `codex login`".
+const AUTH_RE = /not logged in|unauthenticated|\b401 unauthorized\b|(?:unexpected |http |status(?: code)?[: ]+)401\b|missing bearer|invalid api key|no api key|please (?:run )?[`'"]?(?:codex )?log ?in\b|(?:log out and )?sign in again|(?:access|refresh|id) token (?:has |was |could not be |is )?(?:already )?(?:expired|revoked|used|refreshed|invalid)/i;
+const AUTH_CODE_RE = /^(?:unauthorized|unauthenticated|invalid_api_key|authentication_error|token_expired|invalid_token)$/i;
 
 /** Codex reports usage as a rolling-window meter (rate_limits.primary). The
  *  authoritative shape is CONFIRMED from the app-server's account/rateLimits/read
@@ -139,7 +146,7 @@ export function classifyCodexEvent(e: RawEvent): Verdict {
       const kind = limitKindOfText(msg);
       return { kind: 'limited', resetsAt: resetsAt ?? parsed?.until, resetsInSeconds: inSecs, ...(kind !== 'unknown' ? { limitKind: kind } : {}), source: 'codex_turn_failed' };
     }
-    if (AUTH_RE.test(code) || AUTH_RE.test(msg)) {
+    if (AUTH_CODE_RE.test(code) || AUTH_RE.test(code) || AUTH_RE.test(msg)) {
       return { kind: 'auth_required', source: 'codex_turn_failed' };
     }
     // context_window_exceeded / server_overloaded / internal_server_error / … —

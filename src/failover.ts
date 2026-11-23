@@ -380,6 +380,8 @@ export async function runSession(opts: RunSessionOptions): Promise<SessionResult
       if (!state.limited && !state.forced && !state.authRequired) {
         if (state.resultOk) {
           log.append({ type: 'turn_completed', sessionId, account: account.name });
+          // The turn ran to a real result on this account: it is signed in and usable now.
+          try { if (registry.markProven(account.name)) log.append({ type: 'account_proven', sessionId, account: account.name }); } catch { /* removed meanwhile, or a registry without it */ }
           return { status: 'completed', finalAccount: account.name, failovers: failoverTimes.length, resultText: state.resultText, providerSessionId: cliSessionId };
         }
         // A transient API 5xx: the CLI printed "try again in a moment" and quit.
