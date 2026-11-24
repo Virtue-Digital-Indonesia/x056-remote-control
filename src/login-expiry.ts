@@ -60,6 +60,8 @@ export interface AccessTokenState {
   /** A refresh token is on file (a stored sign-out may still be curable). */
   hasRefreshToken: boolean;
   accessExpiresAt: number | null;
+  /** The refresh token's own lifetime is over: signed out, never idle. */
+  refreshExpired: boolean;
 }
 
 /** Read-only look at the access token's own expiry. Never launches the CLI and
@@ -67,13 +69,24 @@ export interface AccessTokenState {
 export function accessTokenState(configDir: string, nowMs: number = Date.now()): AccessTokenState {
   try {
     const raw = readFileSync(join(configDir, '.credentials.json'), 'utf8');
-    const o = (JSON.parse(raw) as { claudeAiOauth?: { accessToken?: unknown; refreshToken?: unknown; expiresAt?: unknown } } | null)?.claudeAiOauth;
-    if (!o || typeof o !== 'object') return { idle: false, hasRefreshToken: false, accessExpiresAt: null };
+    const o = (JSON.parse(raw) as { claudeAiOauth?: { accessToken?: unknown; refreshToken?: unknown; expiresAt?: unknown; refreshTokenExpiresAt?: unknown } } | null)?.claudeAiOauth;
+    if (!o || typeof o !== 'object') return { idle: false, hasRefreshToken: false, accessExpiresAt: null, refreshExpired: false };
     const accessExpiresAt = epochMs(o.expiresAt);
+    const refreshEnds = epochMs(o.refreshTokenExpiresAt);
+    const refreshExpired = refreshEnds !== null && refreshEnds <= nowMs;
     return {
-      idle: typeof o.accessToken === 'string' && o.accessToken.length > 0 && accessExpiresAt !== null && accessExpiresAt <= nowMs,
+      refreshExpired,
+      idle: !refreshExpired && typeof o.accessToken === 'string' && o.accessToken.length > 0 && accessExpiresAt !== null && accessExpiresAt <= nowMs,
       hasRefreshToken: typeof o.refreshToken === 'string' && o.refreshToken.length > 0,
       accessExpiresAt,
     };
-  } catch { return { idle: false, hasRefreshToken: false, accessExpiresAt: null }; }
+  } catch { return { idle: false, hasRefreshToken: false, accessExpiresAt: null, refreshExpired: false }; }
+}
+
+/** When this Claude login ended (epoch ms) if its refresh token's lifetime is
+ *  already over, else null. Derived from the credentials file (cached 60 s),
+ *  never stored: a re-login clears it by itself. */
+export function loginExpiredAt(configDir: string, nowMs: number = Date.now()): number | null {
+  const e = cachedLoginExpiry(configDir, nowMs).expiresAt;
+  return e !== null && e <= nowMs ? e : null;
 }

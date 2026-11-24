@@ -22,6 +22,7 @@ const accounts = () => [
   row('c8', { quota: claude(40, 90), quotaStale: true, quotaAt: Date.now() - 5 * 86400000 }),
   row('c9', { idle: true, quota: claude(100, 61), quotaStale: true, quotaAt: Date.now() - 8 * 86400000 }),
   row('c10', { state: { kind: 'unauthenticated' }, canTestSignin: true, quota: null }),
+  row('c11', { state: { kind: 'unauthenticated' }, loginExpired: true, loginExpiredAt: Date.now() - 1.1 * 86400000, skipReasons: ['Login expired: sign in again'], quota: null }),
   row('g1', { provider: 'codex', providerLabel: 'ChatGPT', active: true, plan: 'Pro', quota: { windows: [{ label: '5-hour', utilization: 0.4, resetsAt: iso(sec() + H) }, { label: '7-day', utilization: 0.1, resetsAt: iso(sec() + 86400) }] } }),
   row('g2', { provider: 'codex', providerLabel: 'ChatGPT', state: { kind: 'limited', until: sec() + 3 * H, estimated: true }, quota: null }),
   row('g3', { provider: 'codex', providerLabel: 'ChatGPT', state: { kind: 'ok' }, notReadyReason: 'Indexing the shared session store', skipReasons: ['Indexing the shared session store', 'Concurrent-task limit reached'], quota: null }),
@@ -36,12 +37,12 @@ const accounts = () => [
     const posts = [];
     await page.route('**/api/accounts', route => route.request().method() === 'GET' ? route.fulfill({ json: accounts() }) : route.continue());
     // rows follow the router's own order (Settings > Routing), not state or name
-    const order = { claude: ['c7', 'c4', 'c10', 'c9', 'c1', 'c8', 'c2', 'c3', 'c5', 'c6'], codex: ['g3', 'g1', 'g2'] };
+    const order = { claude: ['c7', 'c4', 'c10', 'c11', 'c9', 'c1', 'c8', 'c2', 'c3', 'c5', 'c6'], codex: ['g3', 'g1', 'g2'] };
     await page.route('**/api/accounts/routing', route => route.request().method() === 'GET' ? route.fulfill({ json: { autoSwitch: { claude: true, codex: true }, policies: { claude: { strategy: 'priority', order: order.claude, allowCredits: false }, codex: { strategy: 'priority', order: order.codex, allowCredits: false } } } }) : route.continue());
     await page.route('**/api/accounts/test-signin', route => { posts.push({ test: route.request().postDataJSON() }); route.fulfill({ json: { name: 'c10', outcome: 'works', at: Date.now() } }); });
     await page.route('**/api/accounts/active', route => { posts.push(route.request().postDataJSON()); route.fulfill({ json: { ok: true } }); });
     await page.goto(base + '/accounts');
-    await page.waitForFunction(() => document.querySelectorAll('.lg-item').length === 13);
+    await page.waitForFunction(() => document.querySelectorAll('.lg-item').length === 14);
     const item = n => page.locator(`.lg-item[data-account=${n}]`);
     const word = async n => (await item(n).locator('.lg-word').textContent()).trim();
 
@@ -49,10 +50,10 @@ const accounts = () => [
     assert.equal(await page.locator('.lg-group').count(), 2);
     const heads = await page.locator('.lg-ghead').allTextContents();
     assert.match(heads[0], /ChatGPT/); assert.match(heads[0], /1 of 3 ready/); assert.match(heads[0], /serving: G1/);
-    assert.match(heads[1], /Claude/); assert.match(heads[1], /4 of 10 ready/); assert.match(heads[1], /serving: C1/); assert.match(heads[1], /2 signed out/);
+    assert.match(heads[1], /Claude/); assert.match(heads[1], /4 of 11 ready/); assert.match(heads[1], /serving: C1/); assert.match(heads[1], /3 signed out/);
     assert.equal(await page.locator('.lg-group').nth(0).locator('.lg-item').count(), 3);
-    assert.equal(await page.locator('.lg-group').nth(1).locator('.lg-item').count(), 10);
-    assert.equal(await page.locator('#accountCount').textContent(), '13');
+    assert.equal(await page.locator('.lg-group').nth(1).locator('.lg-item').count(), 11);
+    assert.equal(await page.locator('#accountCount').textContent(), '14');
     await page.waitForFunction(o => [...document.querySelectorAll('.lg-group')[1].querySelectorAll('.lg-item')].map(e => e.dataset.account).join() === o, order.claude.join());
     assert.deepEqual(await page.locator('.lg-group').nth(0).locator('.lg-item').evaluateAll(r => r.map(e => e.dataset.account)), order.codex, 'ChatGPT rows follow the routing order');
 
@@ -74,6 +75,10 @@ const accounts = () => [
     assert.equal(await word('c9'), 'Ready');
     assert.match(await item('c9').locator('.lg-time').textContent(), /idle · usage read on next use/);
     assert.doesNotMatch(await item('c9').locator('.lg-row').textContent(), /failed|error|read 8 d ago/i);
+    // expired login: Signed out, with the date and a Sign in button
+    assert.equal(await word('c11'), 'Signed out');
+    assert.match(await item('c11').locator('.lg-time').textContent(), /Login expired/);
+    assert.equal(await item('c11').locator('.lg-act [data-lg=login]').count(), 1);
     // a signed-out row has a visible Sign in button; the others do not
     const signIn = item('c4').locator('.lg-act [data-lg=login]');
     assert.equal(await signIn.isVisible(), true); assert.equal((await signIn.textContent()).trim(), 'Sign in');
@@ -123,6 +128,10 @@ const accounts = () => [
     await item('c9').locator('[data-lg=toggle]').click();
     assert.match(await item('c9').locator('.lg-detail').textContent(), /renews on this account's next use/);
     await item('c9').locator('[data-lg=toggle]').click();
+    await item('c11').locator('[data-lg=toggle]').click();
+    const expd = await item('c11').locator('.lg-detail').textContent();
+    assert.match(expd, /Login expired on/); assert.equal(await item('c11').locator('[data-lg=signin-test]').count(), 0, 'no test for an ended login');
+    await item('c11').locator('[data-lg=toggle]').click();
     // Test sign-in: only where the server offers it
     await item('c10').locator('[data-lg=toggle]').click();
     assert.equal(await item('c4').locator('[data-lg=signin-test]').count(), 0);

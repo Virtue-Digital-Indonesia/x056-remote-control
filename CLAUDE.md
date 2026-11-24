@@ -330,7 +330,11 @@ failover happens to land on the right one — which reads as "randomly broken":
   `--no-session-persistence`, 180 s, never killed earlier). A result or a limit
   text proves the login (`markProven` / `markLimited`); an auth failure keeps it
   out; anything else changes nothing. Manual only, logged as `account_signin_test`.
-
+  **Expired login = signed out**: `refreshTokenExpiresAt` in the past makes
+  `effectiveState` unauthenticated and `explain()` say "Login expired: sign in
+  again", derived from the credentials file (never written to accounts.json, a
+  re-login clears it). Rows carry `loginExpired` / `loginExpiredAt`, no idle, no
+  Test sign-in.
 
 - **Login expiry warning (2026-11-13).** A Claude login ends when its OAuth
   REFRESH token reaches its lifetime; the CLI then empties the tokens in

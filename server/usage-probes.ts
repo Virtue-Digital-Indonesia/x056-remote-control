@@ -106,6 +106,7 @@ export class UsageProbes {
   due(acct: Account, nowMs: number, recovery = false): boolean {
     const adapter = getAdapter(acct.provider);
     if (!adapter.fetchUsage || this.refreshing.has(acct.name)) return false;
+    if (acct.provider === 'claude' && accessTokenState(acct.configDir, nowMs).refreshExpired) return false; // login ended: signed out
     if (this.idle(acct, nowMs)) return false;
     if (nowMs < (this.backoffUntil.get(acct.name) ?? 0)) {
       // An auth backoff ends early when the credentials file changes: a

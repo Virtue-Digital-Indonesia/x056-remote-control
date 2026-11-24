@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { loginExpiredAt } from './login-expiry.js';
 import { dirname, join } from 'node:path';
 import { quotaLimit, creditsCover, readingTooOld, type QuotaReading } from './account-availability.js';
 import type { ProviderId } from './provider.js';
@@ -186,6 +187,8 @@ export class AccountRegistry {
   effectiveState(name: string, now: number, readings?: Record<string, QuotaReading>): AccountState {
     const a = this.find(name);
     if (a.state.kind === 'unauthenticated') return a.state;
+    // An ended login is signed out, derived from the credentials file (never stored).
+    if (a.provider === 'claude' && loginExpiredAt(a.configDir, now * 1000) !== null) return { kind: 'unauthenticated' };
     const quota = this.quotaState(a, now, readings);
     if (quota?.kind === 'limited' && (a.state.kind !== 'limited' || quota.until > a.state.until)) return quota;
     return a.state.kind === 'limited' && a.state.until <= now ? { kind: 'ok' } : a.state;
@@ -265,7 +268,7 @@ export class AccountRegistry {
       if (a.paused) reasons.push('Account is paused');
       reasons.push(...(context.capabilityBlocks?.[name] ?? []));
       if (state.kind === 'unauthenticated' || getAdapter(provider).hasCredentials?.(a.configDir) === false)
-        reasons.push('Sign-in required');
+        reasons.push(a.provider === 'claude' && loginExpiredAt(a.configDir, now * 1000) !== null ? 'Login expired: sign in again' : 'Sign-in required');
       const notReady = getAdapter(provider).notReadyReason?.(a.configDir);
       if (notReady) reasons.push(notReady);
       if (state.kind === 'limited') reasons.push('Usage limit has not reset');

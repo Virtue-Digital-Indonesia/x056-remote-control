@@ -1024,7 +1024,7 @@ window.createControlRoom = function (engine) {
       if (!u) return '<span class="lg-main">Back later</span><span class="lg-sub">limit reached</span>';
       return `<span class="lg-main">${est ? '~' : ''}${esc(lgClock(u))}</span><span class="lg-sub">${esc(lgUntil(u))}${est ? ', estimated' : ''}</span>`;
     }
-    if (st.k === 'out') return '<span class="lg-sub">Waiting for you</span>';
+    if (st.k === 'out') return a.loginExpired ? `<span class="lg-sub" title="${esc(lgDate(a.loginExpiredAt))}">Login expired ${esc(lgDate(a.loginExpiredAt))}</span>` : '<span class="lg-sub">Waiting for you</span>';
     if (st.k === 'signing') return '<span class="lg-sub">Waiting for browser</span>';
     if (st.k === 'prep') return `<span class="lg-sub" title="${esc(a.notReadyReason)}">${esc(String(a.notReadyReason).slice(0, 48))}</span>`;
     const b = lgBinding(a, lgWindows(a));
@@ -1067,7 +1067,7 @@ window.createControlRoom = function (engine) {
   // Why the router skips this account now (explain() reasons from the server), only when it says something
   // the status word does not already say.
   function lgWhy(a, st) {
-    const own = { out: 'Sign-in required', signing: 'Sign-in required', paused: 'Account is paused', prep: a.notReadyReason, rest: 'Usage limit has not reset' }[st.k];
+    const own = { out: a.loginExpired ? 'Login expired: sign in again' : 'Sign-in required', signing: 'Sign-in required', paused: 'Account is paused', prep: a.notReadyReason, rest: 'Usage limit has not reset' }[st.k];
     const why = (a.skipReasons || []).filter(r => r !== own);
     return why.length ? `<dt>Not used because</dt><dd class="lg-err">${why.map(esc).join('; ')}</dd>` : '';
   }
@@ -1079,7 +1079,7 @@ window.createControlRoom = function (engine) {
     const rows = (analytics?.rows || []).filter(r => r.account === a.name), reports = rows.reduce((s, r) => s + r.reported, 0);
     const period = analytics ? rows.reduce((s, r) => s + r.attempts, 0) + ' attempts · ' + (reports ? compact(rows.reduce((s, r) => s + totalTokens(r), 0)) + ' tokens' : 'no token reports') + ' in the last ' + accountDays + ' days' : 'Unavailable';
     const days = lgDaysLeft(a);
-    const signIn = days == null ? (st.k === 'out' || st.k === 'signing' ? 'Signed out' : '—')
+    const signIn = a.loginExpired ? `<span data-login-note>Login expired on ${esc(lgDate(a.loginExpiredAt))} · sign in again</span>` : days == null ? (st.k === 'out' || st.k === 'signing' ? 'Signed out' : '—')
       : `<span data-login-note class="${days <= 10 ? 'lg-soon' : ''}">${days < 0 ? 'Login has expired · sign in again' : `Signs in again by ${esc(new Date(a.loginExpiresAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }))} (${days <= 0 ? 'today' : days + (days === 1 ? ' day' : ' days')})`}</span>`;
     const b = (act, label, cls = '') => `<button type="button" class="lg-btn sm ${cls}" data-lg="${act}" data-n="${n}">${label}</button>`;
     const acts = [];

@@ -72,7 +72,7 @@ import type { WebAuthnService, SessionStore } from './webauthn.js';
 import { Public, readCookie } from './auth.guard.js';
 import type { RegistrationResponseJSON, AuthenticationResponseJSON } from '@simplewebauthn/server';
 import type { PushSubscription } from 'web-push';
-import { accessTokenState, cachedLoginExpiry, loginDaysLeft } from '../src/login-expiry.js';
+import { accessTokenState, cachedLoginExpiry, loginDaysLeft, loginExpiredAt } from '../src/login-expiry.js';
 import { SigninTester } from './signin-test.js';
 import { trustedMcpVia } from './mcp-via.js';
 
@@ -1780,7 +1780,8 @@ export class ApiController {
       // A signed-out account is otherwise only noticed when a turn tries it,
       // so one left alone for days keeps a long-expired 'limited' badge and
       // never offers the re-login it actually needs. Disk knows better.
-      const signedOut = adapter.hasCredentials?.(acct.configDir) === false;
+      const expiredAt = acct.provider === 'claude' ? loginExpiredAt(acct.configDir, nowMs) : null;
+      const signedOut = adapter.hasCredentials?.(acct.configDir) === false || expiredAt !== null;
       const state = signedOut
         ? ({ kind: 'unauthenticated' } as const)
         : acct.state.kind === 'limited' && acct.state.until <= nowSec
@@ -1796,7 +1797,7 @@ export class ApiController {
       const testing = this.signinTester.isRunning(acct.name);
       const lastTest = this.signinTester.last(acct.name);
       const canTest = !!tokens?.hasRefreshToken && acct.state.kind === 'unauthenticated';
-      const extra = { ...(idle ? { idle: true as const } : {}), ...(canTest || testing ? { canTestSignin: true as const } : {}), ...(testing ? { signinTesting: true as const } : {}), ...(lastTest ? { signinTest: { outcome: lastTest.outcome, at: lastTest.at, ...(lastTest.text ? { text: lastTest.text } : {}) } } : {}), ...(signingSince !== undefined ? { signingIn: true as const, signingInSince: signingSince } : {}), ...(notReady ? { notReadyReason: notReady } : {}), ...(plan ? { plan } : {}) };
+      const extra = { ...(expiredAt !== null ? { loginExpired: true as const, loginExpiredAt: expiredAt } : {}), ...(idle ? { idle: true as const } : {}), ...(canTest || testing ? { canTestSignin: true as const } : {}), ...(testing ? { signinTesting: true as const } : {}), ...(lastTest ? { signinTest: { outcome: lastTest.outcome, at: lastTest.at, ...(lastTest.text ? { text: lastTest.text } : {}) } } : {}), ...(signingSince !== undefined ? { signingIn: true as const, signingInSince: signingSince } : {}), ...(notReady ? { notReadyReason: notReady } : {}), ...(plan ? { plan } : {}) };
       const base = { ...acct, ...loginFields, ...extra, providerLabel: adapter.label, state, displayName: acct.label || id.displayName || id.email || (acct.provider === 'codex' ? 'ChatGPT account' : 'Claude account'), email: id.email, active: acct.name === activeByProvider.get(acct.provider) };
       // A provider with no pollable usage endpoint (e.g. Codex on a ChatGPT
       // plan) simply shows no usage bars — never an error.
@@ -2044,7 +2045,7 @@ export class ApiController {
     if (acct.provider !== 'claude') throw new BadRequestException('only Claude accounts can be tested');
     if (this.signinTester.isRunning(acct.name)) throw new ConflictException({ error: 'signin_test_running', message: 'a sign-in test is already running for this account' });
     const tokens = accessTokenState(acct.configDir);
-    if (acct.state.kind !== 'unauthenticated' || !tokens.hasRefreshToken)
+    if (acct.state.kind !== 'unauthenticated' || !tokens.hasRefreshToken || tokens.refreshExpired)
       throw new BadRequestException({ error: 'not_testable', message: 'only an account stored as signed out that still holds a refresh token can be tested' });
     const run = this.signinTester.start(acct);
     hotCache.invalidate(`accounts\0${this.stateDir}`);

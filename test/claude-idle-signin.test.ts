@@ -93,6 +93,13 @@ describe('idle Claude accounts (Fix A)', () => {
     expect(quotaLimit('claude', old, Date.now() / 1000)).toBeNull();
   });
 
+  it('a refresh token that has ended is signed out, not idle', () => {
+    const { dir, reg } = rig([expiredLogin()]);
+    const probes = new UsageProbes(dir);
+    expect(probes.idle(reg.list()[0], Date.now())).toBe(false);
+    expect(probes.due(reg.list()[0], Date.now())).toBe(false);
+  });
+
   it('rows carry idle, keep the old reading, and show no error', async () => {
     const { dir } = rig([idleCreds()]);
     writeFileSync(join(dir, 'quota-cache.json'), JSON.stringify({ n0: { at: Date.now() - 5 * DAY, quota: OK } }));
@@ -112,6 +119,39 @@ function controller(stateDir: string): ApiController {
     {} as never, {} as never, {} as never, {} as never, {} as never, {} as never,
   );
 }
+
+describe('expired login (Fix C)', () => {
+  it('is not eligible, explains why, and is not written to accounts.json', () => {
+    const { dir, reg } = rig([expiredLogin(), freshCreds()]);
+    const before = readFileSync(join(dir, 'accounts.json'), 'utf8');
+    const now = Math.floor(Date.now() / 1000);
+    expect(reg.effectiveState('n0', now).kind).toBe('unauthenticated');
+    const ex = reg.explain(now, 'claude', {}, { quotaReadings: {} });
+    expect(ex.candidates.find((c) => c.name === 'n0')!.reasons).toContain('Login expired: sign in again');
+    expect(ex.selected).toBe('n1');
+    expect(readFileSync(join(dir, 'accounts.json'), 'utf8')).toBe(before);
+  });
+
+  it('row reads signed out with the expiry date, and offers no test sign-in', async () => {
+    const { dir } = rig([expiredLogin()], ['unauthenticated']);
+    const rows = await controller(dir).accounts() as Record<string, unknown>[];
+    expect(rows[0]).toMatchObject({ loginExpired: true, state: { kind: 'unauthenticated' } });
+    expect(typeof rows[0].loginExpiredAt).toBe('number');
+    expect(rows[0].canTestSignin).toBeUndefined();
+    expect(rows[0].idle).toBeUndefined();
+  });
+
+  it('a re-login clears it (derived, nothing stored)', () => {
+    const { dir, reg } = rig([expiredLogin()]);
+    const acct = reg.list()[0];
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 120_000); // past the 60 s reader cache
+    writeFileSync(join(acct.configDir, '.credentials.json'), JSON.stringify({ claudeAiOauth: freshCreds() }));
+    expect(reg.effectiveState('n0', Math.floor(Date.now() / 1000)).kind).not.toBe('unauthenticated');
+    vi.useRealTimers();
+    void dir;
+  });
+});
 
 describe('Test sign-in (Fix B)', () => {
   function tester(events: RawEvent[], opts: { timeoutMs?: number; never?: boolean; stderr?: string } = {}) {
