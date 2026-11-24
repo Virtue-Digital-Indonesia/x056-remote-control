@@ -317,6 +317,20 @@ failover happens to land on the right one — which reads as "randomly broken":
   `AUTH_RE` no longer matches a bare "401" or "sign in". Ledger: a row with a
   `notReadyReason` reads Preparing even when ok; rows carry `skipReasons`
   (router `explain()`), shown in the detail as "Not used because".
+  **Idle (2026-11-24)**: a Claude account whose access token's own `expiresAt`
+  is past is resting, not failing (only a running CLI renews it, so the usage
+  endpoint would 401 for as long as it is unused). `UsageProbes.idle` reads the
+  credentials file (`accessTokenState`), makes no call, drops any stored auth
+  failure/backoff, and the loop skips it; the first turn that renews the file
+  makes it due again. Rows carry `idle: true` (old reading and age kept, no
+  `quotaError`); the Ledger says "idle · usage read on next use".
+  **Test sign-in**: an account stored `unauthenticated` that still holds a
+  refresh token gets `canTestSignin`; `POST /api/accounts/test-signin {name}`
+  (operator only, one at a time) runs one haiku turn (`server/signin-test.ts`,
+  `--no-session-persistence`, 180 s, never killed earlier). A result or a limit
+  text proves the login (`markProven` / `markLimited`); an auth failure keeps it
+  out; anything else changes nothing. Manual only, logged as `account_signin_test`.
+
 
 - **Login expiry warning (2026-11-13).** A Claude login ends when its OAuth
   REFRESH token reaches its lifetime; the CLI then empties the tokens in

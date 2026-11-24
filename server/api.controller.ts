@@ -26,6 +26,7 @@ import {
   Get,
   HttpCode,
   Inject,
+  NotFoundException,
   Optional,
   Post,
   Query,
@@ -71,7 +72,9 @@ import type { WebAuthnService, SessionStore } from './webauthn.js';
 import { Public, readCookie } from './auth.guard.js';
 import type { RegistrationResponseJSON, AuthenticationResponseJSON } from '@simplewebauthn/server';
 import type { PushSubscription } from 'web-push';
-import { cachedLoginExpiry, loginDaysLeft } from '../src/login-expiry.js';
+import { accessTokenState, cachedLoginExpiry, loginDaysLeft } from '../src/login-expiry.js';
+import { SigninTester } from './signin-test.js';
+import { trustedMcpVia } from './mcp-via.js';
 
 const IMG_EXT: Record<string, string> = {
   'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
@@ -239,8 +242,11 @@ export class ApiController {
     @Optional() @Inject(USAGE_PROBES) probes?: UsageProbes,
   ) {
     this.probes = probes ?? new UsageProbes(stateDir);
+    this.signinTester = new SigninTester(stateDir, { claudePath: process.env.X056_CLAUDE_PATH || undefined, onDone: () => hotCache.invalidate(`accounts\0${stateDir}`) });
     this.deliveries=manager.deliveries();
   }
+
+  private readonly signinTester: SigninTester;
 
   private deliveryOnce(body: SendBody, action: () => { sessionId?: string; id?: string; queued?: boolean; steered?: boolean }) {
     try { return this.deliveries.run(body, action); }
@@ -1785,7 +1791,12 @@ export class ApiController {
       const signingSince = signingIn.get(acct.configDir);
       const notReady = signedOut ? undefined : adapter.notReadyReason?.(acct.configDir);
       const plan = acct.provider === 'claude' ? lx?.plan : undefined;
-      const extra = { ...(signingSince !== undefined ? { signingIn: true as const, signingInSince: signingSince } : {}), ...(notReady ? { notReadyReason: notReady } : {}), ...(plan ? { plan } : {}) };
+      const tokens = acct.provider === 'claude' && !signedOut ? accessTokenState(acct.configDir, nowMs) : null;
+      const idle = !!tokens?.idle;
+      const testing = this.signinTester.isRunning(acct.name);
+      const lastTest = this.signinTester.last(acct.name);
+      const canTest = !!tokens?.hasRefreshToken && acct.state.kind === 'unauthenticated';
+      const extra = { ...(idle ? { idle: true as const } : {}), ...(canTest || testing ? { canTestSignin: true as const } : {}), ...(testing ? { signinTesting: true as const } : {}), ...(lastTest ? { signinTest: { outcome: lastTest.outcome, at: lastTest.at, ...(lastTest.text ? { text: lastTest.text } : {}) } } : {}), ...(signingSince !== undefined ? { signingIn: true as const, signingInSince: signingSince } : {}), ...(notReady ? { notReadyReason: notReady } : {}), ...(plan ? { plan } : {}) };
       const base = { ...acct, ...loginFields, ...extra, providerLabel: adapter.label, state, displayName: acct.label || id.displayName || id.email || (acct.provider === 'codex' ? 'ChatGPT account' : 'Claude account'), email: id.email, active: acct.name === activeByProvider.get(acct.provider) };
       // A provider with no pollable usage endpoint (e.g. Codex on a ChatGPT
       // plan) simply shows no usage bars — never an error.
@@ -1802,10 +1813,10 @@ export class ApiController {
         const stale = nowMs - cached.at >= quotaTtl(acct.provider) || nowMs < backoffUntil;
         // The last failure rides along, so a reading stuck days old says why.
         const failure = this.probes.failure.get(acct.name);
-        return { ...base, quota: cached.quota, quotaAt: cached.at, ...(stale ? { quotaStale: true } : {}), ...(stale && failure ? { quotaError: failure.message } : {}), ...retry };
+        return { ...base, quota: cached.quota, quotaAt: cached.at, ...(stale ? { quotaStale: true } : {}), ...(stale && failure && !idle ? { quotaError: failure.message } : {}), ...retry };
       }
       const failure = this.probes.failure.get(acct.name);
-      if (failure) return { ...base, quota: null, quotaError: failure.message, ...retry };
+      if (failure && !idle) return { ...base, quota: null, quotaError: failure.message, ...retry };
       return { ...base, quota: null };
     });
     // Badges and the next account from the same quota-aware routing decision,
@@ -2015,6 +2026,29 @@ export class ApiController {
     try { this.manager.setAccountRouting(body.provider as ProviderId, body.enabled, body.strategy, body.order, body.allowCredits); }
     catch (err) { throw new BadRequestException((err as Error).message); }
     return this.manager.accountRouting();
+  }
+
+  /** Operator only: one tiny headless turn on a Claude account stored as signed
+   *  out that still holds a refresh token, to learn whether the login works. */
+  @Post('accounts/test-signin')
+  @HttpCode(200)
+  async testSignin(@Body() body: { name?: string } & Record<string, unknown>, @Req() req?: Request) {
+    const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+    const q = (req?.query ?? {}) as Record<string, unknown>;
+    const agentKeys = ['callerProjectId', 'callerSessionId', 'from', 'self', 'delegate'];
+    if (agentKeys.some((k) => b[k] != null || q[k] != null) || req?.headers['x-x056-caller'] != null || (req && trustedMcpVia(req)))
+      throw new ForbiddenException({ error: 'agent_caller', message: 'An agent cannot test a sign-in; the owner does it from the accounts list' });
+    if (!b.name || typeof b.name !== 'string') throw new BadRequestException('name required');
+    const acct = AccountRegistry.load(join(this.stateDir, 'accounts.json')).list().find((a) => a.name === b.name);
+    if (!acct) throw new NotFoundException('no such account');
+    if (acct.provider !== 'claude') throw new BadRequestException('only Claude accounts can be tested');
+    if (this.signinTester.isRunning(acct.name)) throw new ConflictException({ error: 'signin_test_running', message: 'a sign-in test is already running for this account' });
+    const tokens = accessTokenState(acct.configDir);
+    if (acct.state.kind !== 'unauthenticated' || !tokens.hasRefreshToken)
+      throw new BadRequestException({ error: 'not_testable', message: 'only an account stored as signed out that still holds a refresh token can be tested' });
+    const run = this.signinTester.start(acct);
+    hotCache.invalidate(`accounts\0${this.stateDir}`);
+    return run;
   }
 
   @Post('accounts/paused')

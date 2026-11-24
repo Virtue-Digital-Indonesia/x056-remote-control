@@ -997,6 +997,7 @@ window.createControlRoom = function (engine) {
   const lgBar = (pct, tone) => `<span class="lg-bar ${tone}" aria-hidden="true"><i style="width:${pct}%"></i></span>`;
   // The stale / failed reading note: age of the reading, or that the read failed.
   function lgNote(a) {
+    if (a.idle) return null; // resting, not failing: the time cell says so
     if (a.quotaStale) return { long: 'read ' + lgAgo(a.quotaAt), short: lgSpan(Date.now() - a.quotaAt) + ' old' };
     if (a.quotaError) return { long: 'last read failed', short: 'read failed' };
     return null;
@@ -1027,8 +1028,19 @@ window.createControlRoom = function (engine) {
     if (st.k === 'signing') return '<span class="lg-sub">Waiting for browser</span>';
     if (st.k === 'prep') return `<span class="lg-sub" title="${esc(a.notReadyReason)}">${esc(String(a.notReadyReason).slice(0, 48))}</span>`;
     const b = lgBinding(a, lgWindows(a));
+    if (a.idle && (st.k === 'ready' || st.k === 'serving')) {
+      return b && Number.isFinite(b.reset) ? `<span class="lg-dim">resets</span> <span class="lg-main">${esc(lgClock(b.reset))}</span><span class="lg-stale">idle · usage read on next use</span>` : '<span class="lg-sub">idle · usage read on next use</span>';
+    }
     const n = lgTimeHosts(a, st) ? lgNote(a) : null;
     return b && Number.isFinite(b.reset) ? `<span class="lg-dim">resets</span> <span class="lg-main">${esc(lgClock(b.reset))}</span>${n ? `<span class="lg-stale">${esc(n.long)}</span>` : ''}` : '';
+  }
+  const lgDate = ms => Number.isFinite(ms) ? new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  const lgTesting = new Set();
+  function lgTestLine(a) {
+    const t = a.signinTest;
+    if (!t) return '';
+    const text = t.outcome === 'works' || t.outcome === 'limited' ? 'Signed in: works again' : t.outcome === 'expired' ? 'Sign-in expired: sign in again' : 'Test inconclusive' + (t.text ? ': ' + t.text : '');
+    return `<p class="lg-dnote" data-signin-test-result>${esc(text)}</p>`;
   }
   const lgDaysLeft = a => a.provider === 'codex' || !Number.isFinite(a.loginExpiresAt) ? null : Math.floor((a.loginExpiresAt - Date.now()) / LG_DAY);
   function lgLife(a) {
@@ -1075,6 +1087,7 @@ window.createControlRoom = function (engine) {
     else if (st.k === 'signing') acts.push(b('login', 'Continue sign-in', 'primary'));
     if (lgReady(a) && !a.nextUp) acts.push(b('next', 'Use for next message'));
     acts.push(b('pause', a.paused ? 'Resume account' : 'Pause account'));
+    if (a.canTestSignin) { const busy = a.signinTesting || lgTesting.has(a.name); acts.push(`<button type="button" class="lg-btn sm" data-lg="signin-test" data-n="${n}" ${busy ? 'disabled' : ''}>${busy ? 'Testing…' : 'Test sign-in'}</button>`); }
     if (st.k !== 'out' && st.k !== 'signing') acts.push(b('login', 'Sign in again'));
     acts.push(b('details', 'Rename &amp; details…'));
     if (a.state?.kind === 'limited' && !a.paused) acts.push(b('force', 'Override reported limit'));
@@ -1082,7 +1095,7 @@ window.createControlRoom = function (engine) {
     acts.push(b('remove', 'Remove account', 'danger'));
     return `<div class="lg-detail" id="lg-d-${n}" role="region" aria-label="${esc(accountName(a))} details">
       <div><h4>Usage windows</h4><ul class="lg-dwins">${winRows}</ul>${lifted}</div>
-      <div><h4>Usage reading</h4><dl class="lg-kv"><dt>Read</dt><dd>${a.quotaAt ? esc(lgAgo(a.quotaAt)) : 'Not yet'}${a.quotaStale ? ' <span class="lg-tag">stale</span>' : ''}</dd>${a.quotaError ? `<dt>Last error</dt><dd class="lg-err">${esc(String(a.quotaError).slice(0, 160))}</dd>` : ''}${a.quotaRetryAt ? `<dt>Next try</dt><dd>${esc(lgUntil(a.quotaRetryAt))}</dd>` : ''}${a.notReadyReason ? `<dt>Not ready</dt><dd>${esc(a.notReadyReason)}</dd>` : ''}${lgWhy(a, st)}</dl></div>
+      <div><h4>Usage reading</h4><dl class="lg-kv"><dt>Read</dt><dd>${a.quotaAt ? esc(lgAgo(a.quotaAt)) : 'Not yet'}${a.quotaStale ? ' <span class="lg-tag">stale</span>' : ''}</dd>${a.quotaError ? `<dt>Last error</dt><dd class="lg-err">${esc(String(a.quotaError).slice(0, 160))}</dd>` : ''}${a.quotaRetryAt ? `<dt>Next try</dt><dd>${esc(lgUntil(a.quotaRetryAt))}</dd>` : ''}${a.notReadyReason ? `<dt>Not ready</dt><dd>${esc(a.notReadyReason)}</dd>` : ''}${a.idle ? '<dt>Idle</dt><dd>The access token renews on this account\'s next use; usage is read then.</dd>' : ''}${lgWhy(a, st)}</dl>${lgTestLine(a)}</div>
       <div><h4>Account</h4><dl class="lg-kv"><dt>Provider</dt><dd>${esc(providerName(a.provider))}${a.plan ? ' · ' + esc(a.plan) : ''}</dd><dt>Account id</dt><dd><code>${n}</code></dd>${a.provider === 'claude' ? `<dt>Sign-in</dt><dd>${signIn}</dd>` : ''}<dt>Capacity</dt><dd>${a.reservePercent ? 'keeps ' + esc(a.reservePercent) + '% in reserve' : 'no reserve'} · ${a.maxConcurrent ? 'max ' + esc(a.maxConcurrent) + ' at once' : 'no concurrency cap'}</dd><dt>Activity</dt><dd>${esc(period)}</dd>${credits ? `<dt>Credits</dt><dd>${credits}</dd>` : ''}</dl></div>
       <div class="lg-actions">${acts.join('')}</div></div>`;
   }
@@ -1128,13 +1141,21 @@ window.createControlRoom = function (engine) {
     const confirmed = await engine.confirm({ title: 'Remove ' + accountName(a) + '?', message: 'This removes the saved login from the panel. Future attempts will use the remaining accounts.', confirmText: 'Remove account', danger: true });
     return confirmed ? mutate(button, '/api/accounts/remove', { name: a.name }, 'Account removed.') : false;
   }
-  function lgAct(kind, a, el) {
+  async function lgAct(kind, a, el) {
     switch (kind) {
       case 'toggle': return lgToggle(a.name);
       case 'next': return mutate(el, '/api/accounts/active', { name: a.name }, 'Next account updated.');
       case 'pause': return mutate(el, '/api/accounts/paused', { name: a.name, paused: !a.paused }, a.paused ? 'Account resumed.' : 'Account paused.');
       case 'details': return accountDetail(a);
       case 'login': return engine.accountAction('login', a, el);
+      case 'signin-test': {
+        if (lgTesting.has(a.name)) return;
+        lgTesting.add(a.name); renderAccountRows();
+        try { const r = await json('/api/accounts/test-signin', { name: a.name }); toast(r.outcome === 'works' || r.outcome === 'limited' ? 'Signed in: works again.' : r.outcome === 'expired' ? 'Sign-in expired: sign in again.' : 'Test inconclusive' + (r.text ? ': ' + r.text : '.')); }
+        catch (e) { toast(e.message); }
+        finally { lgTesting.delete(a.name); try { await engine.pollAccounts(); } catch { /* next poll */ } renderAccountRows(); }
+        return;
+      }
       case 'force': case 'consent': case 'design': return engine.accountAction(kind, a, el);
       case 'remove': return removeAccountFlow(a, el);
       case 'routing': return settings('routing');
@@ -1144,6 +1165,7 @@ window.createControlRoom = function (engine) {
           { label: a.nextUp ? 'Next message' : 'Use for next message', icon: 'up', disabled: !lgReady(a) || a.nextUp, run: () => lgAct('next', a, el) },
           { label: a.paused ? 'Resume account' : 'Pause account', icon: 'repeat', run: () => lgAct('pause', a, el) },
           { label: st.k === 'out' || st.k === 'signing' ? 'Sign in' : 'Sign in again', icon: 'key', run: () => lgAct('login', a, el) },
+          ...(a.canTestSignin ? [{ label: a.signinTesting || lgTesting.has(a.name) ? 'Testing…' : 'Test sign-in', icon: 'key', disabled: !!a.signinTesting || lgTesting.has(a.name), run: () => lgAct('signin-test', a, el) }] : []),
           { label: open ? 'Hide details' : 'Show details', icon: 'chevron', run: () => lgToggle(a.name) },
           { label: 'Rename & advanced…', icon: 'edit', run: () => accountDetail(a) },
           { label: 'Remove account', icon: 'trash', danger: true, run: () => lgAct('remove', a, el) },

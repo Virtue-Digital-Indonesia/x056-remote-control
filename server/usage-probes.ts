@@ -6,6 +6,7 @@ import { getAdapter } from '../src/adapters/registry.js';
 import { TokenExpiredError, UsageRateLimitedError, UsageShapeError } from '../src/quota.js';
 import { codexProcessLive, liveCodexUsage } from '../src/codex-live-usage.js';
 import { hotCache } from './hot-cache.js';
+import { accessTokenState } from '../src/login-expiry.js';
 
 // Usage readings: ONE service shared by GET /api/accounts and the background
 // availability loop (server/availability-loop.ts), so both obey the same TTL,
@@ -81,6 +82,23 @@ export class UsageProbes {
 
   isRefreshing(name: string): boolean { return this.refreshing.has(name); }
 
+  /** A Claude account whose access token has expired on its own is resting:
+   *  only a running CLI renews it, so the usage endpoint would answer 401 for
+   *  as long as the account is unused. It is "idle", not signed out: no call,
+   *  no auth failure, no backoff. The credentials file is read each time, so
+   *  the moment a turn renews the token (new mtime and expiresAt) the account
+   *  is probed normally again. A stored auth failure is dropped here: it came
+   *  from the same expired token. */
+  idle(acct: Account, nowMs: number): boolean {
+    if (acct.provider !== 'claude') return false;
+    if (!accessTokenState(acct.configDir, nowMs).idle) return false;
+    if (this.failure.get(acct.name)?.auth) {
+      this.failure.delete(acct.name);
+      this.backoffUntil.delete(acct.name);
+    }
+    return true;
+  }
+
   /** Whether a probe of this account may start now (every guard except `force`
    *  of the TTL). `recovery` bypasses the TTL only: backoff, a live Codex
    *  process and an in-flight probe still hold. Side effect: an auth backoff
@@ -88,6 +106,7 @@ export class UsageProbes {
   due(acct: Account, nowMs: number, recovery = false): boolean {
     const adapter = getAdapter(acct.provider);
     if (!adapter.fetchUsage || this.refreshing.has(acct.name)) return false;
+    if (this.idle(acct, nowMs)) return false;
     if (nowMs < (this.backoffUntil.get(acct.name) ?? 0)) {
       // An auth backoff ends early when the credentials file changes: a
       // re-login must not show "usage unavailable" for 20 minutes.

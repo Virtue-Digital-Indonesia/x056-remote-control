@@ -52,3 +52,28 @@ export function cachedLoginExpiry(configDir: string, nowMs: number = Date.now())
 export function loginDaysLeft(expiresAt: number | null, nowMs: number = Date.now()): number | null {
   return expiresAt === null ? null : Math.floor((expiresAt - nowMs) / 86_400_000);
 }
+
+export interface AccessTokenState {
+  /** An access token is on file and its own `expiresAt` is in the past: the
+   *  account is only resting, and the CLI renews the token on its next start. */
+  idle: boolean;
+  /** A refresh token is on file (a stored sign-out may still be curable). */
+  hasRefreshToken: boolean;
+  accessExpiresAt: number | null;
+}
+
+/** Read-only look at the access token's own expiry. Never launches the CLI and
+ *  never returns a token value. */
+export function accessTokenState(configDir: string, nowMs: number = Date.now()): AccessTokenState {
+  try {
+    const raw = readFileSync(join(configDir, '.credentials.json'), 'utf8');
+    const o = (JSON.parse(raw) as { claudeAiOauth?: { accessToken?: unknown; refreshToken?: unknown; expiresAt?: unknown } } | null)?.claudeAiOauth;
+    if (!o || typeof o !== 'object') return { idle: false, hasRefreshToken: false, accessExpiresAt: null };
+    const accessExpiresAt = epochMs(o.expiresAt);
+    return {
+      idle: typeof o.accessToken === 'string' && o.accessToken.length > 0 && accessExpiresAt !== null && accessExpiresAt <= nowMs,
+      hasRefreshToken: typeof o.refreshToken === 'string' && o.refreshToken.length > 0,
+      accessExpiresAt,
+    };
+  } catch { return { idle: false, hasRefreshToken: false, accessExpiresAt: null }; }
+}
