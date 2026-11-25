@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { askOnDone } from './helpers/ask-tool.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -33,6 +34,7 @@ function fixture(stateRoot?: string) {
     runSessionFn: (o: RunSessionOptions) => new Promise<SessionResult>((resolve) => {
       turns.push({ prompt: o.prompt, resolve }); o.control?.({ abort: () => resolve({ status: 'stopped', failovers: 0 }), forceSwitch: () => {} });
     }) });
+  askOnDone(manager);
   // Background work is whatever this says is running.
   let active: string[] = [];
   vi.spyOn(manager as never, 'pools').mockReturnValue([{
@@ -67,7 +69,7 @@ const reply = (text: string) => [
 ];
 
 describe('the reply background work woke after the turn ended', () => {
-  it('a woken question becomes the card, and replaces the done notice', async () => {
+  it('a woken reply\'s <<<ASK>>> text no longer opens a card (fallback removed 2026-11-25); the settle quotes it stripped', async () => {
     timers();
     const f = fixture(); const pid = f.manager.createProject('Reports', f.root).id;
     const { sid, idle } = await turnWithBackgroundWork(f, pid);
@@ -77,12 +79,11 @@ describe('the reply background work woke after the turn ended', () => {
     expect(of(f.events, 'conversation_settled')).toHaveLength(0); // still working
     f.setActive([]);
     await tick(3000);
-    const q = of(f.events, 'question');
-    expect(q).toHaveLength(1);
-    expect(q[0].data).toMatchObject({ projectId: pid, sessionId: sid, question: 'Ship it now?', options: ['Yes', 'Wait'] });
-    expect((q[0].data.notice as { tier: string }).tier).toBe('urgent');
-    expect(f.m.pendingQuestions.get(sid)).toMatchObject({ question: 'Ship it now?' });
-    expect(of(f.events, 'conversation_settled')).toHaveLength(0);
+    expect(of(f.events, 'question')).toHaveLength(0);
+    expect(f.m.pendingQuestions.get(sid)).toBeUndefined();
+    const settled = of(f.events, 'conversation_settled');
+    expect(settled).toHaveLength(1);
+    expect((settled[0].data.notice as { body: string }).body).not.toContain('<<<ASK');
     expect(f.turns).toHaveLength(1); // no recap: the ending was written
   });
 

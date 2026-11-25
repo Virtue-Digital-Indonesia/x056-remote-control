@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { askOnDone } from './helpers/ask-tool.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -45,6 +46,7 @@ beforeAll(async () => {
 
   auth = { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' };
   app = await createApp({ token: TOKEN, stateDir, workspaceRoot: dir, claudePath: FAKE });
+  askOnDone(app.get(SessionManager)); // the fake CLI cannot call ask_user: stand in for it
   await app.listen(0);
   base = await app.getUrl();
 });

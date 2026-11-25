@@ -10,7 +10,8 @@ import { ApiController } from '../server/api.controller.js';
 import { noticeFor } from '../server/notices.js';
 import { readMessageSender, stripTeamLine } from '../src/message-sender.js';
 import { stripMemoryContext } from '../src/memory-context.js';
-import { answeredQuestionIndexes, hasResolved, stripAsk, stripAskInstructions } from '../src/question.js';
+import { answeredQuestionIndexes, stripAsk, stripAskInstructions } from '../src/question.js';
+import { askFromText } from './helpers/ask-tool.js';
 import type { RunSessionOptions } from '../src/failover.js';
 
 /**
@@ -36,6 +37,7 @@ function fixture(script: Result[] = [], opts: { gate?: (call: number) => Promise
     calls.push(o);
     if (opts.gate) await opts.gate(calls.length);
     const r = script.shift() ?? { status: 'completed', resultText: 'ok' };
+    askFromText(manager, o.sessionId, r.resultText, 'p1');
     return { ...r, sessionId: o.sessionId, finalAccount: 'a', failovers: 0 };
   }) as unknown as typeof import('../src/failover.js').runSession;
   const manager = new SessionManager({ stateDir, workspaceRoot: dir, runSessionFn, ...(opts.chatEnabled ? { chatEnabled: true } : {}) });
@@ -195,87 +197,13 @@ describe('nobody but the owner or the asking chat closes it', () => {
   });
 });
 
-describe('<<<RESOLVED>>> closes what was open when the turn began, and only on its own line', () => {
-  it('6. on its own line it closes the questions open at turn start', async () => {
-    const f = fixture([TWO, { status: 'completed', resultText: 'The owner settled both in the docs.\n<<<RESOLVED>>>' }]);
+describe('the retired text markers (removed 2026-11-25)', () => {
+  it('7. <<<RESOLVED>>> in a reply closes nothing, and is still stripped for display', async () => {
+    expect(stripAsk('still open. <<<RESOLVED>>>')).toBe('still open.');
+    const f = fixture([TWO, { status: 'completed', resultText: 'Settled in the docs.\n<<<RESOLVED>>>' }]);
     await openCard(f);
     await ownerSays(f, 'look at the docs folder');
-    expect(pending(f)).toEqual([]);
-    expect(kinds(f, 'question_answered')[0].data).toMatchObject({ by: 'resolved' });
-  });
-
-  it('7. inline, in backticks or in a code fence it closes nothing', async () => {
-    expect(hasResolved('the two Terms cards are still open. <<<RESOLVED>>>')).toBe(false);
-    expect(hasResolved('`<<<RESOLVED>>>`')).toBe(false);
-    expect(hasResolved('Example:\n```\n<<<RESOLVED>>>\n```')).toBe(false);
-    expect(hasResolved('Done.\n  <<<RESOLVED>>>  \n')).toBe(true);
-    // still stripped anywhere for display
-    expect(stripAsk('still open. <<<RESOLVED>>>')).toBe('still open.');
-    const f = fixture([TWO, { status: 'completed', resultText: 'The two Terms cards are still open. <<<RESOLVED>>>' }, { status: 'completed', resultText: 'Use `<<<RESOLVED>>>` to close one.' }]);
-    await openCard(f);
-    await ownerSays(f, 'status?');
-    await ownerSays(f, 'how do I close one?');
     expect(texts(f)).toEqual([SLA[0], PUBLISH[0]]);
-    expect(kinds(f, 'question_answered')).toHaveLength(0);
-  });
-
-  it('8. RESOLVED + a new ASK in one reply: the old ones resolve, the new one stays', async () => {
-    const f = fixture([TWO, { status: 'completed', resultText: ask(['Ship on Monday?', ['Yes', 'No']]) + '\n<<<RESOLVED>>>' }]);
-    const card = await openCard(f);
-    await ownerSays(f, 'we decided in the meeting, see notes');
-    expect(texts(f)).toEqual(['Ship on Monday?']);
-    expect(pending(f)[0].at).not.toBe(card.at);
-  });
-
-  it('8b. RESOLVED never closes a question raised after its turn began (merged meanwhile)', async () => {
-    let release!: () => void;
-    const held = new Promise<void>((r) => { release = r; });
-    const f = fixture([ONE, { status: 'completed', resultText: 'Settled.\n<<<RESOLVED>>>' }], { gate: (n) => n === 2 ? held : Promise.resolve() });
-    await openCard(f);
-    f.manager.continueSession('p1', 'x', 'think about it');
-    await until(() => f.calls.length === 2);
-    // Another ASK lands while that turn runs (here: the Bot-style direct add, by a woken reply's path).
-    (f.manager as unknown as { addPendingQuestion(pid: string, sid: string, q: { question: string; options: string[] }): unknown }).addPendingQuestion('p1', 'x', { question: 'Late question?', options: [] });
-    release();
-    await until(() => turnsDone(f) === 2);
-    expect(texts(f)).toEqual(['Late question?']);
-  });
-
-  it('9. a woken reply\'s RESOLVED after the turn re-asked keeps the new card', async () => {
-    // Turn 2 re-asks the open question and asks a new one; its woken reply then signs off with RESOLVED.
-    const f = fixture([ONE, { status: 'completed', resultText: ask(['Proceed with the migration?', ['Yes', 'No']], ['Also rotate the key?', ['Yes', 'No']]) }]);
-    await openCard(f);
-    await ownerSays(f, 'what else do you need?');
-    expect(texts(f)).toEqual(['Proceed with the migration?', 'Also rotate the key?']);
-    const st = internals(f).afterTurns.get('x')!;
-    expect(st.openAtStart).toEqual([]); // re-asked by the turn itself: no longer "open at its start"
-    st.sawWork = true; st.reply = { text: 'Agents finished.\n<<<RESOLVED>>>', seq: 1, at: new Date().toISOString() };
-    internals(f).onSettled({ projectId: 'p1', sessionId: 'x', status: 'completed', origin: 'human' });
-    expect(texts(f)).toEqual(['Proceed with the migration?', 'Also rotate the key?']);
-    expect(kinds(f, 'question_answered')).toHaveLength(0);
-  });
-
-  it('9b. a woken reply\'s RESOLVED closes what was open at turn start, never what the turn asked', async () => {
-    const f = fixture([ONE, { status: 'completed', resultText: ask(['Also rotate the key?', ['Yes', 'No']]) }]);
-    await openCard(f);
-    await ownerSays(f, 'check the logs first');
-    const st = internals(f).afterTurns.get('x')!;
-    expect(st.openAtStart).toEqual(['Proceed with the migration?']);
-    st.sawWork = true; st.reply = { text: 'The logs answer it.\n<<<RESOLVED>>>', seq: 1, at: new Date().toISOString() };
-    internals(f).onSettled({ projectId: 'p1', sessionId: 'x', status: 'completed', origin: 'human' });
-    expect(texts(f)).toEqual(['Also rotate the key?']);
-  });
-
-  it('9c. a woken reply\'s ASK the settle never reached becomes a card when the next turn starts', async () => {
-    const f = fixture([{ status: 'completed', resultText: 'Agents launched.' }, { status: 'completed', resultText: 'ok' }]);
-    await ownerSays(f, 'run the agents');
-    const st = internals(f).afterTurns.get('x')!;
-    st.sawWork = true; st.reply = { text: ask(['Merge the agents\' branches?', ['Yes', 'No']]), seq: 1, at: new Date().toISOString() };
-    // A background agent still runs, so no settle; an agent's message starts the next turn.
-    f.manager.deliverMcpMessage('p1', 'x', 'status?', { from: 'y', interactive: false });
-    await until(() => turnsDone(f) === 2);
-    expect(texts(f)).toEqual(['Merge the agents\' branches?']);
-    expect(noIds(f.calls[1].prompt)).toContain('still unanswered: "Merge the agents\' branches?"');
   });
 });
 

@@ -2,8 +2,8 @@
  * Answering the model's questions from the UI. Headless `claude -p` can't take
  * mid-turn input, so the model asks with the x056 `ask_user` tool and ends its
  * turn; the panel shows the card and the answer is just the next message. The
- * `<<<ASK>>>` block below is the one-release fallback (logged as
- * `question_fallback`); see docs/question-tools-contract.md.
+ * `<<<ASK>>>` / `<<<RESOLVED>>>` text fallback was removed on 2026-11-25; the
+ * markers are only stripped from old transcripts. See docs/question-tools-contract.md.
  */
 
 export interface ParsedQuestion {
@@ -17,59 +17,20 @@ export interface ParsedQuestion {
 export const ASK_SENTINEL = '\n\n〈x056 question protocol〉\n';
 export const ASK_INSTRUCTIONS =
   ASK_SENTINEL +
-  'Keep working autonomously by default. But when you genuinely need a decision only the user can make ' +
-  'before continuing (and guessing would risk real rework), call the x056 tool ask_user with the question(s) ' +
-  'and their options (as many as needed; none for a free-form answer), then END YOUR TURN. The user answers in ' +
-  'the panel and the answer arrives as your next message, with full context. Do not ask in plain text. ' +
-  'Manage open question cards with list_questions, edit_question, dismiss_question (a question that became moot) ' +
-  'and answer_question. Only if the x056 tools are unavailable, end your reply instead with a block ' +
-  '<<<ASK / question: <one line> / options: <a | b> / >>> (each part on its own line).';
+  'When only the owner can decide something, call the x056 tool ask_user (with options if any) and end your turn; never ask in plain text.';
 
 /** Append the ASK convention to a user prompt (skip for non-interactive turns). */
 export function withAskInstructions(prompt: string): string {
   return prompt + ASK_INSTRUCTIONS;
 }
 
-/** Extract a question the model left in an <<<ASK>>> block (the fallback path;
- *  the x056 ask_user tool is the primary one), if any. */
-export function parseQuestion(text: string): ParsedQuestion | null {
-  if (typeof text !== 'string' || text.length === 0) return null;
-  const questions: { question: string; options: string[] }[] = [];
-  for (const block of text.matchAll(/<<<ASK\s*([\s\S]*?)>>>/g)) {
-    let current: { question: string; options: string[] } | undefined;
-    for (const line of block[1].split('\n')) {
-      const q = /^\s*question:[ \t]*(.+)/i.exec(line);
-      const options = /^\s*options:[ \t]*(.*)/i.exec(line);
-      if (q) { current = { question: q[1].trim(), options: [] }; questions.push(current); }
-      else if (options && current) current.options = options[1].split('|').map(s => s.trim()).filter(Boolean);
-    }
-  }
-  // Only an explicit block counts: the old "last line ends in ?" guess turned
-  // rhetorical questions into cards. ask_user is the primary path now.
-  if (questions.length) return { ...questions[0], ...(questions.length > 1 ? { questions } : {}) };
-  return null;
-}
-
-/** Remove the raw ASK block from assistant text before display. */
+/** Remove a raw ASK block (old transcripts; the text fallback was removed 2026-11-25) before display. */
 export function stripAsk(text: string): string {
   return stripResolved(text.replace(/<<<ASK[\s\S]*?>>>/g, '')).replace(/\n{3,}/g, '\n\n').trim();
 }
 
-/** The marker a reply ends with to close the questions that were open when its turn began. */
+/** The retired text marker that used to close open questions; still stripped from old transcripts. */
 export const RESOLVED_MARKER = '<<<RESOLVED>>>';
-/** True only when a line of the text, trimmed, is exactly the marker: never
- *  inline (models added it as a sign-off mid-sentence), never in backticks or
- *  inside a fenced code block. `stripResolved` still removes it anywhere. */
-export function hasResolved(text: string): boolean {
-  if (typeof text !== 'string' || !text.includes(RESOLVED_MARKER)) return false;
-  let fenced = false;
-  for (const line of text.split('\n')) {
-    const t = line.trim();
-    if (/^(```|~~~)/.test(t)) { fenced = !fenced; continue; }
-    if (!fenced && t === RESOLVED_MARKER) return true;
-  }
-  return false;
-}
 
 export interface QuestionItem { question: string; options: string[] }
 const normalise = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();

@@ -3,7 +3,7 @@
  *
  * A turn another conversation, MCP, a delegate or a scheduled task started is
  * hidden from the owner by default (trigger, tools, replies) unless it was
- * marked for the owner: a reply carrying `<<<FOR_OWNER>>>` or an ASK block.
+ * marked for the owner: a reply carrying `<<<FOR_OWNER>>>`, or an ask_user call.
  * The server records that one fact per turn (OwnerViewStore, keyed by the
  * trigger's sender.messageId) and annotates history rows with it. The Bot chat
  * keeps its own rule in server/bot-view.ts.

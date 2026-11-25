@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync } from 'node:fs';
+import { askOnDone } from './helpers/ask-tool.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -15,6 +16,7 @@ function fixture() {
   const manager = new SessionManager({stateDir, workspaceRoot:root, runSessionFn: (options:RunSessionOptions) => new Promise<SessionResult>((resolve,reject) => {
     const abort = vi.fn(); turns.push({resolve,reject,abort}); options.control?.({abort,forceSwitch:()=>{}});
   })});
+  askOnDone(manager);
   const pid = manager.createProject('Notifications', root).id;
   const events:GatewayEvent[] = []; manager.subscribe(e=>events.push(e));
   cleanups.push(()=>{manager.onModuleDestroy();rmSync(root,{recursive:true,force:true});});
@@ -36,7 +38,7 @@ it.each(['resolve','reject'])('Stop stays neutral when the provider %s races can
   expect(manager.listConversations(pid).find(c=>c.sessionId===sid)?.lastOutcome?.status).toBe('stopped');
   expect(manager.autopilotStatus()[sid]).toBeUndefined();
 });
-it('disabling autopilot suppresses its pending finish/question, but not the next human turn', async () => {
+it('disabling autopilot suppresses its pending finish, but not the next human turn', async () => {
   const {manager,pid,turns,events}=fixture();
   const sid=manager.start('go',undefined,undefined,pid);
   manager.setAutopilot(pid,sid,{count:3});
@@ -44,10 +46,10 @@ it('disabling autopilot suppresses its pending finish/question, but not the next
   turns[0].resolve(complete);await flush();
   expect(events.filter(e=>e.kind==='autopilot'&&e.data.reason==='stopped')).toHaveLength(1);
   expect(events.filter(e=>e.kind==='session_done').at(-1)?.data.notificationSuppressed).toBe(true);
-  expect(events.filter(e=>e.kind==='question')).toHaveLength(0);
   manager.continueSession(pid,sid,'Next human turn');
   turns[1].resolve(complete);await flush();
-  expect(events.filter(e=>e.kind==='question')).toHaveLength(1);
+  expect(events.filter(e=>e.kind==='session_done').at(-1)?.data.notificationSuppressed).toBeFalsy();
+  expect(events.filter(e=>e.kind==='question').length).toBeGreaterThan(0);
 });
 it('Stop cancels a delayed finished alert even after the provider turn ended', async () => {
   const {manager,pid,turns,events}=fixture();

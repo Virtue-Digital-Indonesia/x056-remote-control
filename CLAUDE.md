@@ -1255,10 +1255,15 @@ Contract: `docs/question-tools-contract.md`.
   action, the reason, the link in a new tab, Done) above the normal card; the
   card host keeps `.qcard` so every `.qcard.pending` lookup finds the batch.
   Tests: `test/needs-me-flag.test.ts`, browser `needs-me-flag.cjs`.
-- **Fallback, one release**: the `<<<ASK>>>` parser and `<<<RESOLVED>>>` still
-  work (the prompt mentions the block only for a chat whose x056 tools did
-  not load) and log `question_fallback` to events.jsonl; remove them once that
-  count stays near zero. The trailing-`?` guess is gone.
+- **Fallback removed (2026-11-25)**: the `<<<ASK>>>` parser and
+  `<<<RESOLVED>>>` closing, and their `question_fallback` log, are gone (it
+  fired twice ever, last 2026-11-02). Reply text never opens or closes a card;
+  only the tools do. The appended per-turn block is the same sentinel header
+  plus ONE line ("call the x056 tool ask_user ... and end your turn; never ask
+  in plain text"); `stripAskInstructions` still cuts old long blocks, and
+  `stripAsk` still strips `<<<ASK>>>` / `<<<RESOLVED>>>` (and the supported
+  `<<<FOR_OWNER>>>`) from old transcripts. Owner view marks a turn shown only
+  by `<<<FOR_OWNER>>>` or an ask_user / flag_needs_me call.
 
 ## External memory approvals over MCP (2026-11-02)
 

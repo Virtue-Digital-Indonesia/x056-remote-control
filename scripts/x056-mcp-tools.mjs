@@ -492,7 +492,7 @@ const QUESTION_TOOLS = [
   {
     name: 'dismiss_question',
     description:
-      'Close questions on an open card that no longer need the user: the question was settled another way, or it is moot. This replaces writing <<<RESOLVED>>>. '
+      'Close questions on an open card that no longer need the user: the question was settled another way, or it is moot. '
       + 'Omit ids to close the whole card. A reason is required; the user sees "Question dismissed by <you>: <reason>". Take `at` and ids from list_questions. '
       + 'On YOUR OWN card it closes at once. On ANOTHER conversation\'s card that conversation is sent one short message ("Your open question was dismissed by <you>: <reason>"), following send_message\'s rules (the operator\'s approval mode; AI-to-AI hops count toward a relay checkpoint, where the result starts "Not sent yet (relay checkpoint):" and you either stop and report, or call again with confirm_relay: true); the card closes when the message is delivered.',
     inputSchema: {

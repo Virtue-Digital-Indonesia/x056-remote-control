@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { askFromText } from './helpers/ask-tool.js';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -33,6 +34,7 @@ function fixture(script: Result[] = [], opts: { gate?: (call: number) => Promise
     calls.push(o);
     if (opts.gate) await opts.gate(calls.length);
     const r = script.shift() ?? { status: 'completed', resultText: 'ok' };
+    if (!(r as { raw?: boolean }).raw) askFromText(manager, o.sessionId, r.resultText);
     return { ...r, sessionId: o.sessionId, finalAccount: 'a', failovers: 0 };
   }) as unknown as typeof import('../src/failover.js').runSession;
   const manager = new SessionManager({ stateDir, workspaceRoot: dir, runSessionFn, chatEnabled: true });
@@ -424,16 +426,13 @@ describe('the owner sees it, and the store keeps ids', () => {
     expect(b.at).toBe(at);
   });
 
-  it('the <<<ASK>>> fallback still opens a card and is counted; a trailing question mark no longer does', async () => {
-    const f = fixture([{ status: 'completed', resultText: 'Done.\n<<<ASK\nquestion: Ship?\noptions: Yes | No\n>>>' }, { status: 'completed', resultText: 'Done. Should I also deploy it?' }]);
+  it('reply text never opens a card: neither an <<<ASK>>> block (fallback removed 2026-11-25) nor a trailing question mark', async () => {
+    const f = fixture([{ status: 'completed', resultText: 'Done.\n<<<ASK\nquestion: Ship?\noptions: Yes | No\n>>>', raw: true } as never, { status: 'completed', resultText: 'Done. Should I also deploy it?' }]);
     f.manager.continueSession('p1', 'x', 'go');
     await until(() => turnsDone(f) === 1);
-    expect(card(f)?.question).toBe('Ship?');
-    expect(card(f)?.id).toMatch(/^[0-9a-f]{8}$/);
+    expect(card(f)).toBeUndefined();
     const log = join(f.stateDir, 'events.jsonl');
-    expect(existsSync(log)).toBe(true);
-    expect(readFileSync(log, 'utf8')).toMatch(/"type":"question_fallback","sessionId":"x","kind":"ask"/);
-    f.manager.dismissPendingQuestion('p1', 'x', card(f)!.at);
+    expect(existsSync(log) ? readFileSync(log, 'utf8') : '').not.toContain('question_fallback');
     f.manager.continueSession('p1', 'x', 'next');
     await until(() => turnsDone(f) === 2);
     expect(card(f)).toBeUndefined();

@@ -759,15 +759,17 @@ describe('SessionManager autopilot', () => {
 });
 
 describe('SessionManager question surfacing', () => {
-  it('emits a question event when a turn ends with an ASK block, and not on autopilot', async () => {
+  it('emits a question event when the turn calls ask_user (reply text never opens one since 2026-11-25)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'x056-q-'));
     const sd = join(dir, 'state'); mkdirSync(sd, { recursive: true });
     AccountRegistry.init(join(sd, 'accounts.json'), [{ name: 'a', configDir: '/cfg/a' }, { name: 'b', configDir: '/cfg/b' }]);
     const runSessionFn = (async (o: { tap?: (e: unknown) => void }) => {
       o.tap?.({ type: 'assistant', message: { content: [{ type: 'text', text: 'x' }] } });
-      return { status: 'completed', finalAccount: 'a', failovers: 0, resultText: '<<<ASK\nquestion: Deploy now?\noptions: yes | no\n>>>' };
+      const sid = (o as { sessionId: string }).sessionId;
+      mgr.askQuestions(mgr.listProjects().projects.find((x) => x.conversations?.some((c) => c.sessionId === sid))!.id, sid, [{ question: 'Deploy now?', options: ['yes', 'no'] }], false);
+      return { status: 'completed', finalAccount: 'a', failovers: 0, resultText: 'Asked.' };
     }) as unknown as typeof import('../src/failover.js').runSession;
-    const mgr = new SessionManager({ stateDir: sd, workspaceRoot: dir, runSessionFn });
+    const mgr: SessionManager = new SessionManager({ stateDir: sd, workspaceRoot: dir, runSessionFn });
     const p = mgr.createProject('P', dir);
     const events: GatewayEvent[] = [];
     mgr.subscribe((e) => events.push(e));

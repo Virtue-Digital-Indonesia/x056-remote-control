@@ -3828,7 +3828,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     if (hit && onScreen && window.rcChat && window.rcChat.ownerRefresh) window.rcChat.ownerRefresh();
   }
   function nodeMsg(role, text, atts, ts, provider, sender, steered) {
-    // A reply that closes an open question ends in <<<RESOLVED>>>: the gateway acts on it, nobody should read it.
+    // Old replies may still end in <<<RESOLVED>>> (the retired text fallback): nobody should read it.
     if (role === 'assistant' && typeof text === 'string' && text.indexOf('<<<RESOLVED>>>') >= 0) text = text.replace(/[ \t]*<<<RESOLVED>>>[ \t]*/g, '').replace(/\s+$/, '');
     // <<<FOR_OWNER>>> marks a reply (or turn) as meant for the owner; the gateway reads it, nobody should see it.
     if (role === 'assistant' && typeof text === 'string' && text.indexOf('<<<FOR_OWNER>>>') >= 0) text = text.replace(/[ \t]*<<<FOR_OWNER>>>[ \t]*/g, '').replace(/^\s*\n/, '').replace(/\s+$/, '');

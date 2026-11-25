@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { askFromText } from './helpers/ask-tool.js';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,7 +17,7 @@ import { botHistory, botInitialTurn, botRowKind, botRowView, ownerMessageRows, t
 import { noticeFor } from '../server/notices.js';
 import { findMessageReply } from '../server/message-reply.js';
 import { openQuestionLine, stripTeamLine, withMessageSender, withTeamLine, readMessageSender } from '../src/message-sender.js';
-import { stripAsk, parseQuestion } from '../src/question.js';
+import { stripAsk } from '../src/question.js';
 import type { HistoryEntry } from '../src/provider.js';
 import type { RunSessionOptions } from '../src/failover.js';
 
@@ -37,6 +38,7 @@ function fixture(script: Result[] = [], gate?: () => Promise<void>) {
     calls.push(o);
     if (gate) await gate();
     const r = script.shift() ?? { status: 'completed', resultText: 'ok' };
+    askFromText(manager, o.sessionId, r.resultText);
     return { ...r, sessionId: o.sessionId, finalAccount: 'a', failovers: 0 };
   }) as unknown as typeof import('../src/failover.js').runSession;
   const mcp = { configPath: join(stateDir, 'mcp-x056.json'), command: 'node', args: ['bridge.mjs'], env: { X056_URL: 'http://x', X056_TOKEN: 't' } };
@@ -382,13 +384,13 @@ describe('agent messages to the Bot', () => {
     expect(f.manager.listPendingQuestions()).toHaveLength(1);
   });
 
-  it('an agent turn may resolve the owner\'s open question but not open one', async () => {
+  it('an agent turn\'s reply text neither resolves the owner\'s open question nor opens one', async () => {
     const f = fixture([{ status: 'completed', resultText: 'Resolved.\n' + ASK + '\n<<<RESOLVED>>>' }]), s = f.manager.bot().update({ enabled: true });
     controller(f).botMessage({ from: s.sessionId!, text: 'Ship it?', needsYou: true });
     f.manager.deliverMcpMessage(s.projectId!, s.sessionId!, 'the owner said yes in chat', { from: 'x', interactive: false });
     await until(() => turnsDone(f, s.sessionId!) === 1);
-    expect(kinds(f, 'question_answered')[0].data).toMatchObject({ by: 'resolved' });
-    expect(f.manager.listPendingQuestions()).toEqual([]);
+    expect(kinds(f, 'question_answered')).toHaveLength(0);
+    expect(f.manager.listPendingQuestions().map((q) => q.question)).toEqual(['Ship it?']);
   });
 });
 
@@ -669,12 +671,12 @@ describe('open questions survive agent messages (all conversations)', () => {
     expect(kinds(f, 'question_answered')[0].data).toMatchObject({ projectId: 'p1', sessionId: 'x', by: 'turn' });
   });
 
-  it('<<<RESOLVED>>> at the end of an agent turn closes it (question_answered by resolved), and is not shown', async () => {
+  it('<<<RESOLVED>>> text at the end of an agent turn closes nothing now (fallback removed 2026-11-25), and is not shown', async () => {
     const f = fixture([A, { status: 'completed', resultText: 'The owner already decided.\n<<<RESOLVED>>>' }]);
     await open(f);
     await agentSend(f);
-    expect(f.manager.listPendingQuestions()).toEqual([]);
-    expect(kinds(f, 'question_answered')[0].data).toMatchObject({ by: 'resolved' });
+    expect(f.manager.listPendingQuestions()).toHaveLength(1);
+    expect(kinds(f, 'question_answered')).toHaveLength(0);
     expect(stripAsk('The owner already decided.\n<<<RESOLVED>>>')).toBe('The owner already decided.');
   });
 
@@ -691,16 +693,6 @@ describe('open questions survive agent messages (all conversations)', () => {
     // the line names both
     const [a, b] = f.manager.listPendingQuestions()[0].questions!;
     expect(f.calls[2].prompt).toContain(`"Proceed with the migration?" (id ${a.id}), "Also rotate the key?" (id ${b.id})`);
-  });
-
-  it('RESOLVED plus a new ASK in the same reply: the old question is resolved, the new one stays', async () => {
-    const f = fixture([A, { status: 'completed', resultText: ask('Use the new plan instead?') + '\n<<<RESOLVED>>>' }]);
-    await open(f);
-    await agentSend(f);
-    const pending = f.manager.listPendingQuestions();
-    expect(pending).toHaveLength(1);
-    expect(pending[0]).toMatchObject({ question: 'Use the new plan instead?' });
-    expect(pending[0].questions).toBeUndefined();
   });
 
   it('a failed agent turn leaves it open', async () => {
@@ -721,7 +713,6 @@ describe('open questions survive agent messages (all conversations)', () => {
     // stacked with the team and advisor lines
     expect(stripTeamLine(withTeamLine(withTeamLine('hello', '[Advisor on: consult it.]'), line))).toBe('hello');
     // the marker is hidden like <<<ASK, and the notification excerpt
-    expect(parseQuestion('a\n<<<RESOLVED>>>')).toBeNull();
     expect(noticeFor('conversation_settled', { status: 'completed', origin: 'human', durationMs: 60000, resultText: 'Done.\n<<<RESOLVED>>>' })!.body).not.toContain('RESOLVED');
   });
 });

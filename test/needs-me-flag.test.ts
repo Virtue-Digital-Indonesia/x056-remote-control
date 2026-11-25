@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { askFromText } from './helpers/ask-tool.js';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -34,6 +35,7 @@ function fixture(script: Result[] = [], opts: { gate?: (call: number) => Promise
     calls.push(o);
     if (opts.gate) await opts.gate(calls.length);
     const r = script.shift() ?? { status: 'completed', resultText: 'ok' };
+    askFromText(manager, o.sessionId, r.resultText);
     return { ...r, sessionId: o.sessionId, finalAccount: 'a', failovers: 0 };
   }) as unknown as typeof import('../src/failover.js').runSession;
   const manager = new SessionManager({ stateDir, workspaceRoot: dir, runSessionFn, chatEnabled: true });
@@ -220,15 +222,6 @@ describe('what clears it', () => {
     await until(() => turnsDone(f) === 1);
     expect(f.calls[0].prompt).toContain('Proceed with the migration?');
     expect(f.calls[0].prompt).not.toContain(REASON);
-  });
-
-  it('<<<RESOLVED>>> closes the questions open at turn start but never the flag', async () => {
-    const f = fixture([{ status: 'completed', resultText: 'Settled.\n<<<RESOLVED>>>' }]);
-    askOne(f);
-    const out = flag(f);
-    f.manager.deliverMcpMessage('p1', 'x', 'the owner decided yes in the docs', { from: 'y', interactive: false });
-    await until(() => turnsDone(f) === 1);
-    expect(items(card(f)).map((x) => x.id)).toEqual([out.id]);
   });
 
   it('the agent\'s own dismiss_question clears it, with the owner\'s line', () => {

@@ -59,7 +59,7 @@ import { CodexTransport } from '../src/persistent-codex.js';
 import type { TurnHandle, TurnOptions } from '../src/turn.js';
 import type { ProviderAdapter, ProviderId } from '../src/provider.js';
 import type { RawEvent } from '../src/types.js';
-import { answeredQuestionIndexes, hasForOwner, hasResolved, parseQuestion, stripAsk, stripAskInstructions, withAskInstructions } from '../src/question.js';
+import { answeredQuestionIndexes, hasForOwner, stripAsk, stripAskInstructions, withAskInstructions, type ParsedQuestion } from '../src/question.js';
 import { closeAllGatewayDbs, closeGatewayDb, gatewayDb } from './gateway-db.js';
 import { BOT_CHAT_NAME, BOT_DENIED_TOOLS, BOT_REQUEST_ID, botAttention, botSystemNote, BotService, type BotAttention, type BotOptions, type BotStatus } from './bot.js';
 import type { ReadView } from './read-state.js';
@@ -289,7 +289,7 @@ export type AttentionAction = typeof ATTENTION_ACTIONS[number];
 /** A needs-me flag: an item of the question batch the owner must act on, not answer. */
 export function isAttentionItem(x: { kind?: unknown } | undefined | null): boolean { return x?.kind === 'attention'; }
 
-/** A question the model asked (ask_user, or the <<<ASK>>> fallback), awaiting
+/** A question the model asked (ask_user), awaiting
  *  the user's answer. The single-question fields mirror `questions[0]`. */
 export interface PendingQuestion {
   projectId: string;
@@ -402,15 +402,10 @@ interface ActiveRun {
   pendingAdvice?: Promise<unknown>;
   /** An agent-started turn of a normal conversation (owner view): its trigger's message id. */
   ownerAgent?: { messageId: string };
-  /** The questions still open when this turn began (after the owner's message
-   *  closed what it answered): the only ones its <<<RESOLVED>>> may close. */
-  openAtStart?: string[];
   /** Why this agent turn was marked for the owner, once a reply says so. */
   ownerReason?: OwnerReason;
   /** Who started this turn (`originOf` its sender): the botReply rule for ask_user. */
   origin?: string;
-  /** Questions this turn opened through ask_user (not re-closable by a woken reply's RESOLVED). */
-  askedByTool?: string[];
   /** A turn started on some process (turn_started), so a park is a continue, not a resend. */
   turnStarted?: boolean;
   /** The last in-turn limit, for the continue text of a park. */
@@ -461,10 +456,6 @@ interface AfterTurn {
   lastTaskDone?: number;
   lastText?: string;
   reply?: { text: string; seq: number; at: string };
-  /** The questions open when the turn began (what its open-question line
-   *  named), minus any the turn re-asked: all a woken reply's
-   *  <<<RESOLVED>>> may close. */
-  openAtStart?: string[];
   /** The ended turn's origin, for a woken reply read before the settle. */
   origin?: string;
   /** The ended turn was a hidden agent turn: its trigger's message id, so an
@@ -1152,14 +1143,8 @@ export class SessionManager {
     try { return !!this.projects().get(pid)?.conversations?.some((c) => c.sessionId === sessionId); } catch { return false; }
   }
 
-  /** The <<<ASK>>> / <<<RESOLVED>>> fallback opened or closed a card: counted
-   *  in events.jsonl so the fallback can be removed once this stays near zero. */
-  private logQuestionFallback(sessionId: string, kind: 'ask' | 'resolved'): void {
-    try { new EventLog(join(this.opts.stateDir, 'events.jsonl')).append({ type: 'question_fallback', sessionId, kind, at: new Date().toISOString() }); } catch { /* logging only */ }
-  }
-
   /** Autopilot swallowed this step's question: keep it for the end-of-run recap. */
-  private recordAutopilotQuestion(sessionId: string, q: ReturnType<typeof parseQuestion>): void {
+  private recordAutopilotQuestion(sessionId: string, q: ParsedQuestion | null): void {
     if (!q) return;
     const map = this.loadAutopilot(), ap = map[sessionId];
     if (!ap) return;
@@ -1197,7 +1182,7 @@ export class SessionManager {
   private ownerWoken(pid: string, sid: string, data: Record<string, unknown>, text: string): Record<string, unknown> {
     const messageId = typeof data.triggerMessageId === 'string' ? data.triggerMessageId : '';
     if (data.ownerHidden !== true || !messageId) return data;
-    const reason: OwnerReason | null = hasForOwner(text) ? 'marker' : parseQuestion(text) ? 'ask' : null;
+    const reason: OwnerReason | null = hasForOwner(text) ? 'marker' : null;
     if (!reason) return data;
     try { new OwnerViewStore(this.opts.stateDir).markShown(sid, messageId, reason); } catch { /* the marker is a hint, never a failure */ }
     this.emit('owner_view', { projectId: pid, sessionId: sid, messageId, shown: true, reason });
@@ -1209,7 +1194,7 @@ export class SessionManager {
   private ownerFields(pid: string, sid: string, run: ActiveRun, res: { status?: string; resultText?: string }): Record<string, unknown> {
     if (!run.ownerAgent) return {};
     const text = res.resultText ?? '';
-    const reason: OwnerReason | null = run.ownerReason ?? (hasForOwner(text) ? 'marker' : parseQuestion(text) ? 'ask' : null);
+    const reason: OwnerReason | null = run.ownerReason ?? (hasForOwner(text) ? 'marker' : null);
     if (reason) {
       try { new OwnerViewStore(this.opts.stateDir).markShown(sid, run.ownerAgent.messageId, reason); } catch { /* never break the result */ }
       return { triggerMessageId: run.ownerAgent.messageId, forOwner: true };
@@ -1231,8 +1216,6 @@ export class SessionManager {
     const reply = wokenReply(st);
     if (reply) {
       data = this.ownerWoken(pid, sid, data, reply.text);
-      const added = !this.sessionBusy(sid) && this.applyWokenReply(pid, sid, st, reply.text, typeof data.origin === 'string' ? data.origin : undefined, typeof data.requestId === 'string' ? data.requestId : undefined);
-      if (added) return;
       this.emit('conversation_settled', { ...data, resultText: reply.text, woken: true });
       return;
     }
@@ -1246,34 +1229,6 @@ export class SessionManager {
       }
     }
     this.emit('conversation_settled', data);
-  }
-
-  /** A woken reply's endings: its <<<RESOLVED>>> closes only the questions
-   *  open when its turn began (`openAtStart`), then its ASK joins whatever is
-   *  still open. True when that added a question (the card replaces the
-   *  settle notice). Never a card under autopilot, nor in a Bot turn the
-   *  owner did not start. */
-  private applyWokenReply(pid: string, sid: string, st: AfterTurn, text: string, origin: string | undefined, requestId?: string): boolean {
-    if (hasResolved(text) && st.openAtStart?.length && this.closePendingQuestions(pid, sid, new Set(st.openAtStart), 'resolved')) this.logQuestionFallback(sid, 'resolved');
-    const ap = this.loadAutopilot()[sid];
-    const botQuiet = origin !== 'human' && this.bot().isBotProject(pid); // an agent's / digest's / brief's woken reply is never the owner's card
-    const q = (!ap || ap.paused) && !botQuiet ? parseQuestion(text) : null;
-    // A woken reply's ask joins the question already open (identical text once).
-    const prior = this.pendingQuestions.get(sid);
-    const added = q ? this.addPendingQuestion(pid, sid, q, 'merge', requestId) : null;
-    if (added && added !== prior) this.logQuestionFallback(sid, 'ask');
-    return !!added && added !== prior;
-  }
-
-  /** A new turn is starting while the previous one's background work has not
-   *  settled (an agent still running, so the completion gate never fired): a
-   *  woken reply it already finished would be dropped with `afterTurns`, and
-   *  its ASK with it. Read it now. */
-  private harvestWokenReply(pid: string, sid: string): void {
-    const st = this.afterTurns.get(sid);
-    const reply = wokenReply(st);
-    if (!st || !reply || !st.origin) return;
-    try { this.applyWokenReply(pid, sid, st, reply.text, st.origin); } catch (error) { console.warn('[questions] could not read a woken reply:', (error as Error).message); }
   }
 
   private backgroundRecapAllowed(pid: string, sid: string, data: Record<string, unknown>): boolean {
@@ -4528,7 +4483,7 @@ export class SessionManager {
   }
 
   /**
-   * Record a question the model asked (ask_user, or an <<<ASK>>> block). A
+   * Record a question the model asked (ask_user). A
    * question already open is never dropped: the new one joins its batch
    * (`questions`, identical text once), unless the caller says the old one
    * was just resolved. Every item gets a stable id; merged items keep theirs.
@@ -4577,7 +4532,7 @@ export class SessionManager {
   private closePendingQuestions(projectId: string, sessionId: string, close: Set<string>, by: 'steer' | 'queue' | 'turn' | 'resolved'): boolean {
     const current = this.pendingQuestions.get(sessionId);
     if (!current) return false;
-    // A needs-me flag is never closed by text (<<<RESOLVED>>>): the owner, or the flagging agent's dismiss_question.
+    // A needs-me flag is never closed by text: the owner, or the flagging agent's dismiss_question.
     const ids = new Set(questionItems(current).filter((x) => close.has(x.question) && !isAttentionItem(x)).map((x) => x.id ?? ''));
     return this.closeQuestionItems(projectId, sessionId, ids, by);
   }
@@ -4671,7 +4626,6 @@ export class SessionManager {
     }
     const run = this.runs.get(sid);
     const added = this.addPendingQuestion(pid, sid, q, replace ? 'replace' : 'merge', run?.requestId) ?? this.pendingQuestions.get(sid)!;
-    if (run) run.askedByTool = [...(run.askedByTool ?? []), ...questions.map((x) => x.question)];
     this.showAskingTurn(pid, sid);
     return { status: 'open', at: added.at, questions: questionItems(added) as QuestionEntry[] };
   }
@@ -4977,12 +4931,11 @@ export class SessionManager {
     // card's own reply, an "N. q / Answer: x" block, an option's exact text);
     // an agent, delegate, cron, digest, brief, recap or advisor turn never
     // does. Whatever is still open is named to THIS turn in one line, and the
-    // turn may close exactly those with <<<RESOLVED>>> on its own line.
+    // turn may close those with dismiss_question / answer_question.
     const startOrigin = originOf(runOpts?.sender);
-    this.harvestWokenReply(pid, sessionId);
     if (startOrigin === 'human') this.answerPendingQuestion(pid, sessionId, stripAskInstructions(resendPrompt), runOpts?.answersQuestionAt, 'turn');
     const openQuestion = this.pendingQuestions.get(sessionId);
-    // Needs-me flags are not questions: not named in the open-question line, not closable by RESOLVED.
+    // Needs-me flags are not questions: not named in the open-question line.
     const openAsks = openQuestion ? questionItems(openQuestion).filter((x) => !isAttentionItem(x)) : [];
     const openAtStart = openAsks.map((x) => x.question);
     // The owner's own message is the next step: a waiting auto-continue is
@@ -5068,7 +5021,7 @@ export class SessionManager {
     this.turnOrigins.set(sessionId, resumeOrigin ?? origin);
     const autopilot = this.loadAutopilot()[sessionId];
     // Keep the turn's notification ownership even if autopilot is disabled later.
-    const run: ActiveRun = { startedAt: new Date().toISOString(), sessionId, projectId: pid, cwd, route, nextChoice:pendingChoice, requestId: memoryRequestId, suppressCompletion: sender?.kind === 'autopilot' || (!!autopilot && !autopilot.paused), openAtStart, origin };
+    const run: ActiveRun = { startedAt: new Date().toISOString(), sessionId, projectId: pid, cwd, route, nextChoice:pendingChoice, requestId: memoryRequestId, suppressCompletion: sender?.kind === 'autopilot' || (!!autopilot && !autopilot.paused), origin };
     if (sender && isAgentSender(sender, sessionId) && sender.messageId && !this.bot().isBotProject(pid)) run.ownerAgent = { messageId: sender.messageId };
     this.runs.set(sessionId, run);
     // Every event from this run carries its projectId AND sessionId so the panel
@@ -5365,40 +5318,13 @@ export class SessionManager {
             catch (e) { console.warn('[limit-resume] could not schedule the parked turn:', (e as Error).message); }
           }
           const drained = res.status !== 'stopped' && res.status !== 'parked' && this.maybeDrainQueue(pid, sessionId);
-          // If the model ended its turn asking the user something, surface it as
-          // an answerable card (only when not on autopilot/queue, which drive it).
-          const currentAutopilot = this.loadAutopilot()[sessionId];
-          const onAutopilot = !!currentAutopilot && !currentAutopilot.paused;
-          // An ASK in a Bot turn the owner did not start (an agent's message, a
-          // digest, the brief, a recap) is never a question card: it would cancel
-          // the brief's push, make a digest reply loud, or put an agent's
-          // question in front of the owner. Such a turn may still RESOLVE one.
-          const botReply = sender?.kind === 'bot_brief' || sender?.kind === 'bot_event' || (origin !== 'human' && this.bot().isBotProject(pid));
-          // <<<RESOLVED>>> on its own line closes the questions that were open
-          // when this turn began, and only those; a new ASK in the same reply
-          // then joins whatever is still open. A queued message draining next
-          // does not swallow the ASK: the card is made here, before the
-          // drained turn starts (that waits 400 ms), so it sees the card and
-          // is told about it.
-          if (res.status === 'completed' && run.openAtStart?.length && hasResolved(res.resultText ?? '') && this.closePendingQuestions(pid, sessionId, new Set(run.openAtStart), 'resolved')) this.logQuestionFallback(sessionId, 'resolved');
-          const asked = res.status === 'completed' ? parseQuestion(res.resultText ?? '') : null;
-          const q = res.status !== 'completed' || run.suppressCompletion || onAutopilot || botReply ? null : asked;
-          // Autopilot swallows its steps' questions (the final step's too:
-          // this runs before evaluateAutopilot disarms); its recap re-asks them.
-          if (res.status === 'completed' && currentAutopilot && (onAutopilot || sender?.kind === 'autopilot')) {
-            try { this.recordAutopilotQuestion(sessionId, parseQuestion(res.resultText ?? '')); } catch { /* never break the result */ }
-          }
           // From here a Claude conversation's out-of-turn work is watched, so
           // its settle can quote the reply that work woke.
-          // A woken reply's <<<RESOLVED>>> reaches only what was open at this
-          // turn's start, never what this turn (re-)asked.
           const ownerF = this.ownerFields(pid, sessionId, run, res);
           if (res.status === 'completed' && adapter.id === 'claude') {
-            const reasked = new Set([...(asked ? questionItems(asked).map((x) => x.question) : []), ...(run.askedByTool ?? [])]);
-            this.afterTurns.set(sessionId, { sawWork: this.providerActivity(sessionId).active, seq: 0, origin, openAtStart: (run.openAtStart ?? []).filter((t) => !reasked.has(t)),
+            this.afterTurns.set(sessionId, { sawWork: this.providerActivity(sessionId).active, seq: 0, origin,
               ...(ownerF.ownerHidden === true && run.ownerAgent ? { ownerMessageId: run.ownerAgent.messageId } : {}) });
           }
-          if (q) { this.addPendingQuestion(pid, sessionId, q, 'merge', run.requestId); this.logQuestionFallback(sessionId, 'ask'); }
           emit('session_done', { sessionId, ...res, ...turnMeta(), ...ownerF, ...(autoResume ? { autoResume } : {}) });
           if (res.status === 'completed') {
             try { this.titles().observe(pid, sessionId, sourcePrompt, res.resultText || ''); }
@@ -5470,9 +5396,9 @@ export class SessionManager {
       emit('active_model', { model }); // envelope ts (emit time) carries ordering
     }
     for (const raw of adapter.assistantText?.(e) ?? []) {
-      // Owner view: the marker (or an ASK block) may sit in any message of the turn, an ASK-only one included.
-      if (run?.ownerAgent && !run.ownerReason) run.ownerReason = hasForOwner(raw) ? 'marker' : /<<<ASK[\s\S]*?>>>/.test(raw) ? 'ask' : undefined;
-      const shown = stripAsk(raw); // hide the raw <<<ASK>>> marker from the chat
+      // Owner view: the marker may sit in any message of the turn (ask_user sets ownerReason itself).
+      if (run?.ownerAgent && !run.ownerReason && hasForOwner(raw)) run.ownerReason = 'marker';
+      const shown = stripAsk(raw); // old transcripts' <<<ASK>>> / markers never reach the chat
       if (shown.length > 0) {
         // The whole message replaces its live bubble: drop buffered partials first.
         if (sessionId) this.deltaCoalescers.get(sessionId)?.cancel();

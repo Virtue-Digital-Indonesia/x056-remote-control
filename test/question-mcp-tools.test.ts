@@ -71,7 +71,7 @@ describe('ask_user', () => {
     expect(d).toMatch(/END YOUR TURN/);
     expect(d).toMatch(/next message/);
     expect(d).toMatch(/guess/);
-    expect(tools.TOOLS.find((t) => t.name === 'dismiss_question')!.description).toMatch(/replaces writing <<<RESOLVED>>>/);
+    expect(tools.TOOLS.find((t) => t.name === 'dismiss_question')!.description).not.toMatch(/RESOLVED/);
   });
 });
 

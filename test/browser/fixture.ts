@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { STORAGE_SWEEPER, StorageApprovers, type StorageSweeper } from '../../server/storage-sweeper.js';
 import { keyFingerprint } from '../../server/webauthn.js';
 import { tmpdir } from 'node:os';
+import { askOnDone } from '../helpers/ask-tool.js';
 import { join, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
@@ -160,6 +161,7 @@ if (process.env.X056_TEST_ARTIFACTS) {
 }
 const app=await createApp({token:'browser-fixture-token-0123456789',storage:{containerCaches:false,dind:false,processes:()=>[],mounts:()=>[]},stateDir:state,workspaceRoot:dir,claudePath:fake,panelPath:join(pub,'panel.html'),titleGenerator:async input=>{await new Promise(r=>setTimeout(r,300));return /keyboard/i.test(input.prompt)?'Keyboard navigation improvements':'Website layout improvements';}});
 if(process.env.X056_TEST_CHAT)app.get(SessionManager).setChatCapabilities(new ChatCapabilities(state,()=>registry.list(),undefined as never,undefined as never,undefined,async account=>({account:account.name,errors:[],capabilities:[{key:'skill:rc-documents',name:'rc-documents',kind:'skill',state:'ready',fingerprint:'fixture-v1',invocation:'/rc-documents'},{key:'mcp:x056',name:'x056',kind:'mcp',state:'ready',fingerprint:'chat-files-v1'},{key:'plugin:fixture',name:'Fixture plugin',kind:'plugin',state:account.name==='backup'?'authorization-needed':'ready'}]})));
+askOnDone(app.get(SessionManager)); // the fake CLI cannot call ask_user: a reply's ASK block stands in for it
 if(storageFixture)await app.get<StorageSweeper>(STORAGE_SWEEPER).sweep({trigger:'manual',dryRun:true}).done;
 await app.listen(Number(process.env.X056_TEST_PORT||8768),'127.0.0.1');
 console.log('Browser fixture ready at '+await app.getUrl());

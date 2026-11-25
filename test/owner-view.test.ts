@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { askFromText } from './helpers/ask-tool.js';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,6 +31,7 @@ function fixture(script: Result[] = []) {
     calls.push(o);
     const r = script.shift() ?? { status: 'completed', resultText: 'ok' };
     for (const text of r.texts ?? []) (o as unknown as { tap?: (e: unknown) => void }).tap?.({ type: 'assistant', message: { content: [{ type: 'text', text }] } } as never);
+    for (const text of [...(r.texts ?? []), r.resultText]) askFromText(manager, o.sessionId, text);
     return { status: r.status, reason: r.reason, resultText: r.resultText, sessionId: o.sessionId, finalAccount: 'a', failovers: 0 };
   }) as unknown as typeof import('../src/failover.js').runSession;
   const mcp = { configPath: join(stateDir, 'mcp-x056.json'), command: 'node', args: ['bridge.mjs'], env: { X056_URL: 'http://x', X056_TOKEN: 't' } };
