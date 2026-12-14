@@ -54,15 +54,16 @@ export function currentCodexPrefs(model: string, effort: string): { model: strin
 }
 
 /**
- * Catalog efforts that are modes, not reasoning levels: never offered as a
- * choice. GPT-6.3-Astra (codex 0.177) lists `persistent`, which Codex sends to
- * the API as effort disabled.
+ * `persistent` (GPT-6.3-Astra, codex 0.177) is a mode, not a reasoning level:
+ * the model keeps working on one task for up to 24 hours. It is offered only on
+ * models whose catalog lists it, is never picked by Jev, and does not carry to
+ * a fallback model that lacks it (that turn uses the model's own default).
  */
-const SPECIAL_EFFORTS = new Set(['persistent']);
+export const PERSISTENT_EFFORT = 'persistent';
 
-/** The catalog's reasoning levels that may be offered as an effort. */
+/** The catalog's reasoning levels, offered as efforts exactly as listed. */
 export function codexChoiceEfforts(levels: { effort?: string }[] | undefined): string[] {
-  return (levels ?? []).map((l) => l.effort ?? '').filter((e) => !!e && !SPECIAL_EFFORTS.has(e));
+  return (levels ?? []).map((l) => l.effort ?? '').filter((e) => !!e);
 }
 
 interface CachedModel { slug?: string; supported_reasoning_levels?: { effort?: string }[] }
@@ -90,6 +91,8 @@ export function codexTurnForAccount(configDir: string, model: string | undefined
   const fallback = olderCodexModels(model).find((m) => offered.has(m) && !RETIRED.has(m));
   if (!fallback) return { model, effort };
   const levels = offered.get(fallback) ?? [];
+  // A mode, not a level: clamping it to 'max' would change what the turn does.
+  if (effort === PERSISTENT_EFFORT && !levels.includes(effort)) return { model: fallback, effort: undefined };
   const fits = !effort || !levels.length || levels.includes(effort);
   return { model: fallback, effort: fits ? effort : levels.includes('max') ? 'max' : levels[levels.length - 1] };
 }

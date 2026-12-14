@@ -634,7 +634,7 @@ window.createControlRoom = function (engine) {
   }
   function accountName(a) { return a ? a.label || (a.displayName !== a.name && a.displayName) || a.email || (a.provider==='codex'?'ChatGPT account':'Claude account') : 'Checking account…'; }
   function providerName(p) { return p==='codex'?'ChatGPT':'Claude'; }
-  function effortName(effort) { return effort ? ({low:'Low',medium:'Medium',high:'High',xhigh:'Extra high',max:'Max',ultra:'Ultra'}[effort]||effort) : 'Auto effort'; }
+  function effortName(effort) { return effort ? ({low:'Low',medium:'Medium',high:'High',xhigh:'Extra high',max:'Max',ultra:'Ultra',persistent:'Persistent'}[effort]||effort) : 'Auto effort'; }
   // The server's state is the router's own verdict (stored limit, exhausted
   // window, credits policy, quota override), so the panel never re-derives it.
   const limitDate=ms=>new Date(ms).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});

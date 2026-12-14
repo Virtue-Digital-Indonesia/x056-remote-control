@@ -151,11 +151,12 @@ describe('GPT-6.3 Astra (codex 0.177)', () => {
     expect(codexTurnForAccount(home(['gpt-6.3-astra']), 'gpt-6.3-astra', 'medium')).toEqual({ model: 'gpt-6.3-astra', effort: 'medium' });
   });
 
-  it('never offers the persistent mode as an effort; ultra stays', () => {
-    const dir = homeWith({ 'gpt-6.3-astra': ASTRA_63 });
-    const [m] = codexAdapter.listModels!([dir]);
-    expect(m.efforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
-    expect(offeredCodexModels(dir)?.get('gpt-6.3-astra')).not.toContain('persistent');
-    expect(codexChoiceEfforts([{ effort: 'ultra' }, { effort: 'persistent' }, {}])).toEqual(['ultra']);
+  it('offers persistent where the catalog lists it, ultra stays, and models without it never get it', () => {
+    const dir = homeWith({ 'gpt-6.3-astra': ASTRA_63, 'gpt-6.2-sol': ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] });
+    const models = codexAdapter.listModels!([dir]);
+    expect(models.find((m) => m.slug === 'gpt-6.3-astra')?.efforts).toEqual(ASTRA_63);
+    expect(models.find((m) => m.slug === 'gpt-6.2-sol')?.efforts).not.toContain('persistent');
+    expect(offeredCodexModels(dir)?.get('gpt-6.3-astra')).toContain('persistent');
+    expect(codexChoiceEfforts([{ effort: 'ultra' }, { effort: 'persistent' }, {}])).toEqual(['ultra', 'persistent']);
   });
 });

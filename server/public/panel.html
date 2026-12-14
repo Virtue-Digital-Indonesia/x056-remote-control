@@ -2532,8 +2532,8 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
   }
   // Now that AUTO_MODEL/autoModelLabel exist, name what Claude's Auto resolves to.
   CLAUDE_MODEL_OPTS.forEach(function (o) { if (!o.value) o.label = autoModelLabel('claude'); });
-  var EFFORT_LABELS = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' };
-  var EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'ultracode'];
+  var EFFORT_LABELS = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra', persistent: 'Persistent' };
+  var EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent', 'ultracode'];
   function setEffortOptions(opts, value) {
     effortEl.textContent = '';
     opts.forEach(function (o) { var e = document.createElement('option'); e.value = o.value; e.textContent = o.label; effortEl.appendChild(e); });
@@ -2554,7 +2554,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     if (m) efforts = m.efforts || [];
     else {
       var seen = {}; efforts = [];
-      list.forEach(function (x) { (x.efforts || []).forEach(function (e) { if (!seen[e]) { seen[e] = 1; efforts.push(e); } }); });
+      list.forEach(function (x) { (x.efforts || []).forEach(function (e) { if (e !== 'persistent' && !seen[e]) { seen[e] = 1; efforts.push(e); } }); });
     }
     return efforts.slice().sort(function (a, b) { return EFFORT_ORDER.indexOf(a) - EFFORT_ORDER.indexOf(b); });
   }
@@ -4619,7 +4619,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
   var ADVISOR_VERDICT = { proceed: 'Proceed', looks_good: 'Looks good', adjust: 'Adjust', concern: 'Concern' };
   // A per-turn model/effort pick (Jev or OpenAI Decisions): one compact row
   // saying what the turn ran on and why, between the prompt and the reply.
-  var EFFORT_NAMES = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra' };
+  var EFFORT_NAMES = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra', persistent: 'Persistent' };
   function nodeDecision(a) {
     var x = a.decision || {}, d = document.createElement('div');
     d.className = 'advcard compact decision' + (x.error ? ' failed' : '');
@@ -7564,7 +7564,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
   }
   // A model without the chosen tier steps the choice down before it is saved.
   modelEl.addEventListener('change', function () { if (currentProvider() === 'codex' && !speedAllowed(speedEl.value)) speedEl.value = speedStepDown(speedEl.value); });
-  var EFFORT_SHORT = { low: 'Low', medium: 'Med', high: 'High', xhigh: 'X-high', max: 'Max', ultra: 'Ultra', ultracode: 'Ultracode' };
+  var EFFORT_SHORT = { low: 'Low', medium: 'Med', high: 'High', xhigh: 'X-high', max: 'Max', ultra: 'Ultra', persistent: 'Persist.', ultracode: 'Ultracode' };
   function escHtml(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function modelDescription(v, prov) {
     if (prov === 'codex') {

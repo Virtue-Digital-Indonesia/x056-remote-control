@@ -363,6 +363,15 @@ failover happens to land on the right one — which reads as "randomly broken":
   Dockerfile, add it to `SUCCESSOR` and the panel's `LEGACY_MODEL_IDS`, price it
   in `transcript-stats.ts`.
 
+- **Persistent effort (Codex, 2026-12-14, owner).** GPT-6.3-Astra's catalog
+  lists the effort `persistent` ("Keep working on long-running tasks": one task
+  for up to 24 hours, the model managing its own time). It is a MODE, not a
+  level: offered only for models whose catalog lists it (panel "Persistent",
+  the MCP guard, `send_message`), never a Jev candidate, a saved `persistent`
+  is never overridden by a pick (neither effort nor model), and a fallback to
+  a model without it runs that model's default effort (not `max`). No gateway
+  watchdog limits a turn's length, so a persistent turn can hold the deployer's
+  idle wait for its whole run.
 - **Speed (ChatGPT only, 2026-10-09).** `Conversation.speed` (`fast` | `ultrafast`,
   absent = off) is saved beside model/effort (`/api/conversations/preferences`,
   `send_message {speed}`, queue items and approvals keep it; an explicit `off`

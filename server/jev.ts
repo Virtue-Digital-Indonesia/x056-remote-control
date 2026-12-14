@@ -506,6 +506,9 @@ export function applyPolicy(
     const gapNote = `model switched ${turnsSinceSwitch} turn(s) ago; waiting ${JEV_POLICY.claudeModelGapTurns} to keep the prompt cache`;
     if (!known) out.notes.push(`model ${m.choice} is not a candidate; kept`);
     else if (m.choice === input.currentModel) out.notes.push('model unchanged');
+    // A saved persistent mode is a deliberate long-running choice, and only
+    // some models offer it: the pick never moves the model under it.
+    else if (input.currentEffort === 'persistent') out.notes.push(`model ${m.choice} not applied: persistent kept`);
     // Auto: the pick decides, whatever its confidence. Only the switching gap
     // still holds, because a Claude switch respawns the process.
     else if (autoModel) {
@@ -529,7 +532,8 @@ export function applyPolicy(
     const cur = input.currentEffort ?? input.baselineEffort;
     const effortDown = lower(effortRank, e.choice, cur);
     const effortFloor = effortDown ? Math.min(JEV_POLICY.effortMin, bars.effortDown) : e.choice === cur ? JEV_POLICY.effortMin : bars.effortUp;
-    if (autoEffort) {
+    if (input.currentEffort === 'persistent') out.notes.push(`effort ${e.choice} not applied: persistent kept`);
+    else if (autoEffort) {
       if (!offered) out.notes.push(`effort ${e.choice} not offered by ${model}; the model's default`);
       else { out.effort = e.choice; out.notes.push(`effort -> ${e.choice} (auto)`); }
     }
