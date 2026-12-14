@@ -150,10 +150,10 @@ describe('Codex turn results', () => {
     const mgr = new SessionManager({ stateDir, workspaceRoot: dir, runSessionFn });
     const seen: GatewayEvent[] = []; mgr.subscribe((e) => seen.push(e));
     const p = mgr.createProject('C', dir, 'codex');
-    const sid = mgr.start('go', undefined, { model: 'gpt-6.2-astra' }, p.id);
+    const sid = mgr.start('go', undefined, { model: 'gpt-6.3-astra' }, p.id);
     for (let i = 0; i < 100 && mgr.snapshot().running; i++) await new Promise((r) => setTimeout(r, 10));
     const [r] = mgr.turnResults().list(sid);
-    expect(r).toMatchObject({ provider: 'codex', ok: true, numTurns: 1, models: [{ model: 'gpt-6.2-astra', inputTokens: 1000, outputTokens: 100 }] });
+    expect(r).toMatchObject({ provider: 'codex', ok: true, numTurns: 1, models: [{ model: 'gpt-6.3-astra', inputTokens: 1000, outputTokens: 100 }] });
     expect(r.totalCostUsd).toBeCloseTo((1000 * 8 + 100 * 40) / 1e6, 9);
     expect(typeof r.durationMs).toBe('number');
     expect(seen.some((e) => e.kind === 'turn_result')).toBe(true);

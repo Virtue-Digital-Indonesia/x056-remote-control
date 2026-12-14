@@ -9,7 +9,7 @@ import { autoDismissible, checkBrief, checkRole, decideGate, isActive, delegateI
 import { findTranscript as findClaudeTranscript } from '../src/adapters/claude.js';
 import { buildRecap, resolveClaudeTranscript, sessionResetText, withRecoveredContext } from '../src/claude-transcript.js';
 import { findRollout } from '../src/adapters/codex.js';
-import { advisorFor, AUTO_MODEL, CLAUDE_DEFAULT_EFFORT, jevCandidates, teamCandidates } from './decision-maker.js';
+import { advisorFor, AUTO_MODEL, CLAUDE_DEFAULT_EFFORT, jevCandidates, noHaikuLow, teamCandidates } from './decision-maker.js';
 import { CodexAdvisor, TurnWatcher, type AdvisorConsult, type AdvisorTrigger } from './codex-advisor.js';
 import { ClaudeContextMeter, CodexTurnMeter, TurnResults } from './turn-results.js';
 import { messageImages } from './message-images.js';
@@ -3114,6 +3114,8 @@ export class SessionManager {
         model = dec.model ?? (dec.auto?.model ? dec.baseModel : undefined) ?? d.model;
         if (dec.effort) effort = dec.effort;
       }
+      // Haiku never runs at low, picked or saved.
+      effort = noHaikuLow(model, effort);
       ranModel = model;
       if (run.stopRequested) return { status: 'stopped', failovers: 0, reason: 'Stopped before the turn started.' };
       return runFn({
@@ -5138,10 +5140,13 @@ export class SessionManager {
             if (useModel) turnModel = useModel;
             if (advisor && useModel) turnAdvisor = advisorFor(adapter.id as 'claude' | 'codex', useModel);
             const teamLine = team ? teamTurnLine(adapter.id, d.team && !d.error ? d.team : undefined, d.backend === 'openai' ? 'openai' : 'jev', { forks }) : undefined;
-            return runFn({ ...o, prompt: withLines(o.prompt, teamLine), ...(useModel ? { model: useModel } : {}), ...(d.effort ? { effort: d.effort } : {}), ...(turnAdvisor !== advisor ? { advisor: turnAdvisor } : {}) });
+            // Haiku never runs at low, whatever was saved or picked.
+            const ranEffort = noHaikuLow(useModel ?? o.model, d.effort ?? o.effort);
+            return runFn({ ...o, prompt: withLines(o.prompt, teamLine), ...(useModel ? { model: useModel } : {}), ...(ranEffort ? { effort: ranEffort } : {}), ...(turnAdvisor !== advisor ? { advisor: turnAdvisor } : {}) });
           }) as typeof runFn
         // No picker: Codex still needs the explicit ask (see teamTurnLine).
-        : ((o: Parameters<typeof runFn>[0]) => runFn({ ...o, prompt: withLines(o.prompt, team ? teamTurnLine(adapter.id, undefined, 'jev', { forks }) : undefined) })) as typeof runFn;
+        // Haiku never runs at low; a held process runs as it is.
+        : ((o: Parameters<typeof runFn>[0]) => runFn({ ...o, prompt: withLines(o.prompt, team ? teamTurnLine(adapter.id, undefined, 'jev', { forks }) : undefined), ...(held ? {} : { effort: noHaikuLow(o.model, o.effort) }) })) as typeof runFn;
       // The worktree is made (git, async) before the CLI spawns; a failure
       // fails this turn with git's own text, and a retry finds it half-made.
       const needsTree = !!ownTree && !existsSync(join(ownTree.path, '.git'));

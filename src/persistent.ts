@@ -2,7 +2,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { RawEvent } from './types.js';
 import type { TurnExit, TurnHandle, TurnOptions } from './turn.js';
-import { StderrTail } from './turn.js';
+import { StderrTail, isKeepAliveLine, looksLikeKeepAlivePrefix } from './turn.js';
 import { ClaudeTransport, type Transport, type TransportState } from './persistent-transport.js';
 import { ProviderActivity } from './provider-activity.js';
 
@@ -540,8 +540,10 @@ export class PersistentTurns {
   /** Parse NDJSON, forward to the turn in flight, and end it at `result`. */
   private onData(entry: Live, d: Buffer): void {
     // ANY output means this process is doing something, turn or no turn. This is
-    // what keeps eviction from killing a session that only looks idle.
-    entry.lastOutput = this.now();
+    // what keeps eviction from killing a session that only looks idle. Except
+    // keep_alive lines (CLI 2.1.333+): liveness noise from an idle process,
+    // which would otherwise keep it "working" forever. So output is stamped
+    // per real line below, and a partial chunk only when it cannot be one.
     // Only a chunk that ends a line is split. Appending to the partial line and
     // re-splitting the whole buffer on every chunk was quadratic: a Codex
     // thread/resume sent the 802 MB UAT thread's history as ONE line, in 64 KB
@@ -549,12 +551,20 @@ export class PersistentTurns {
     // request took 4-8 s (profiled live, 2026-09-30). The decoder keeps a
     // multi-byte character that straddles two chunks whole.
     const chunk = (entry.decoder ??= new StringDecoder('utf8')).write(d);
-    if (!chunk.includes('\n')) { entry.st.buf += chunk; return; }
+    if (!chunk.includes('\n')) {
+      entry.st.buf += chunk;
+      if (!looksLikeKeepAlivePrefix(entry.st.buf)) entry.lastOutput = this.now();
+      return;
+    }
     const lines = (entry.st.buf + chunk).split('\n');
     entry.st.buf = lines.pop() ?? '';
+    if (entry.st.buf && !looksLikeKeepAlivePrefix(entry.st.buf)) entry.lastOutput = this.now();
     for (const line of lines) {
       // A sink may end the process (an out-of-turn limit): the rest is not ours.
       if (entry.exited) return;
+      if (!line.trim()) continue;
+      if (isKeepAliveLine(line)) continue;
+      entry.lastOutput = this.now();
       if (!line.trim().startsWith('{')) continue;
       const { events, turnEnded, readyNow } = this.transport.ingest(entry.st, line);
       // Live partials (--include-partial-messages) are frequent: they are parsed

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { claudeSpawnEnv } from '../src/turn.js';
 
 /**
  * Claude Design agent access, per account.
@@ -70,7 +71,7 @@ export class DesignConsentGranter {
         ['-p', '/design-consent'],
         {
           cwd: this.deps.cwd,
-          env: { ...process.env, CLAUDE_CONFIG_DIR: configDir },
+          env: claudeSpawnEnv(configDir),
           timeout: 120_000,
           maxBuffer: 1024 * 1024,
         },

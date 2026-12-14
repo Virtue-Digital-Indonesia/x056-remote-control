@@ -1,4 +1,4 @@
-import { SPEED_TIER, supersededCodexModel } from '../codex-model-policy.js';
+import { SPEED_TIER, codexChoiceEfforts, supersededCodexModel } from '../codex-model-policy.js';
 import { CODEX_INDEXING_REASON, codexHomePreparing } from '../codex-home.js';
 import { readMessageSender, stripTeamLine } from '../message-sender.js';
 import { toolImagePaths } from '../artifact-references.js';
@@ -609,7 +609,7 @@ function listModels(configDirs: string[]): ProviderModel[] {
         slug: m.slug,
         label: m.display_name || m.slug,
         description: m.description,
-        efforts: (m.supported_reasoning_levels ?? []).map((e) => e.effort).filter((e): e is string => !!e),
+        efforts: codexChoiceEfforts(m.supported_reasoning_levels),
         defaultEffort: m.default_reasoning_level,
         tiers: tiersOf(m.slug),
       });

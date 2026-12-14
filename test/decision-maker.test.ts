@@ -8,7 +8,7 @@ import { ClaudeTransport } from '../src/persistent-transport.js';
 import { SessionManager, type GatewayEvent } from '../server/manager.js';
 import { JevService, JEV_POLICY, EFFORT_QUESTION, LEAN_BARS, applyPolicy, leanBars, applySubagentPolicy, decisionState, effortQuestion, modelQuestion, subagentEffortQuestion, subagentModelQuestion, type JevDecision, type JevDecisionInput } from '../server/jev.js';
 import { decisionsRequest } from '../server/openai-decisions.js';
-import { CLAUDE_DEFAULT_EFFORT, advisorFor, jevCandidates, teamCandidates } from '../server/decision-maker.js';
+import { CLAUDE_DEFAULT_EFFORT, advisorFor, jevCandidates, noHaikuLow, teamCandidates } from '../server/decision-maker.js';
 import { OpenAIDecisionsService } from '../server/openai-decisions.js';
 
 const input = (over: Partial<JevDecisionInput> = {}): JevDecisionInput => ({
@@ -290,9 +290,11 @@ describe('Jev policy: the agent team\'s subagents', () => {
   it('applies the lean bars up and down, per lean', () => {
     for (const lean of ['low', 'medium', 'high'] as const) {
       const bars = LEAN_BARS[lean];
+      // The team's raise bar is the lean's, capped at teamEffortUpMin.
+      const teamUp = Math.min(bars.effortUp, JEV_POLICY.teamEffortUpMin);
       const up = (conf: number) => applyPolicy(base(), claudeTeam({ lean }), { subagent_effort: { choice: 'high', confidence: conf } }, []).team!;
-      expect(up(bars.effortUp).effort).toBe('high');
-      expect(up(bars.effortUp - 0.01).effort).toBe('medium');
+      expect(up(teamUp).effort).toBe('high');
+      expect(up(teamUp - 0.01).effort).toBe('medium');
       const down = (conf: number) => applyPolicy(base(), claudeTeam({ lean }), { subagent_model: { choice: 'sonnet', confidence: conf } }, []).team!;
       expect(down(bars.modelDown).model).toBe('sonnet');
       expect(down(bars.modelDown - 0.01).model).toBe('opus');
@@ -345,7 +347,8 @@ describe('Jev policy: the agent team\'s subagents', () => {
     expect(bodies).toHaveLength(1);
     expect(Object.keys(bodies[0].questions)).toEqual(['effort', 'model', 'subagent_model', 'subagent_effort']);
     expect(bodies[0].questions.subagent_effort.instructions).toBe(subagentEffortQuestion('high'));
-    expect(d.team).toMatchObject({ model: 'sonnet', effort: 'high' });
+    // Sonnet picked, but a team at high effort runs on Opus.
+    expect(d.team).toMatchObject({ model: 'opus', pickedModel: 'sonnet', effort: 'high' });
     // One candidate model: no model question.
     const one = decisionsRequest({ ...claudeTeam(), team: { ...teamCandidates('claude', [{ id: 'opus', about: 'x' }]) } }) as { questions: { id: string }[] };
     expect(one.questions.map((q) => q.id)).toEqual(['effort', 'model', 'subagent_effort']);
@@ -358,6 +361,86 @@ function jevState(key = true): string {
   return dir;
 }
 const okFetch = (answers: object, input_tokens = 1_000_000) => (async () => new Response(JSON.stringify({ model: 'jev-1.13.0', answers, usage: { input_tokens, output_tokens: 20 } }), { status: 200 })) as unknown as typeof fetch;
+
+describe('Haiku never runs at low; the team runs Opus at high', () => {
+  const claudeTeam = (over: Partial<JevDecisionInput> = {}) => { const c = jevCandidates('claude', []); return input({ ...over, team: teamCandidates('claude', c.models) }); };
+
+  it('offers Haiku medium..max only, every other Claude model low..max', () => {
+    const models = jevCandidates('claude', []).models;
+    expect(models.find((m) => m.id === 'haiku')!.efforts).toEqual(['medium', 'high', 'xhigh', 'max']);
+    for (const id of ['sonnet', 'opus', 'fable']) expect(models.find((m) => m.id === id)!.efforts).toContain('low');
+    // The team's candidates carry the same model list.
+    expect(teamCandidates('claude', models).models.find((m) => m.id === 'haiku')!.efforts).not.toContain('low');
+  });
+
+  it('noHaikuLow: Haiku + low -> medium, everything else unchanged', () => {
+    expect(noHaikuLow('haiku', 'low')).toBe('medium');
+    expect(noHaikuLow('claude-haiku-5-5', 'low')).toBe('medium');
+    expect(noHaikuLow('Haiku[1m]', 'low')).toBe('medium');
+    expect(noHaikuLow('haiku', 'high')).toBe('high');
+    expect(noHaikuLow('haiku', undefined)).toBeUndefined();
+    expect(noHaikuLow('sonnet', 'low')).toBe('low');
+    expect(noHaikuLow(undefined, 'low')).toBe('low');
+  });
+
+  it('a saved sonnet/low moved to haiku runs at medium', () => {
+    const d = applyPolicy(base(), input({ currentModel: 'sonnet', currentEffort: 'low' }), { model: { choice: 'haiku', confidence: 0.95 } }, []);
+    expect(d.model).toBe('haiku');
+    expect(d.effort).toBe('medium');
+    expect(d.notes).toContain('haiku never runs at low');
+    // A saved haiku/low with no pick at all runs medium too.
+    expect(applyPolicy(base(), input({ currentModel: 'haiku', currentEffort: 'low' }), {}, []).effort).toBe('medium');
+    // Sonnet at low is untouched.
+    const s = applyPolicy(base(), input({ currentModel: 'sonnet', currentEffort: 'low' }), {}, []);
+    expect(s.effort).toBeUndefined();
+    expect(s.notes).not.toContain('haiku never runs at low');
+  });
+
+  it('an Auto haiku/low pick runs medium', () => {
+    // Low is not offered on Haiku, so the turn gets no --effort: Haiku's own default, medium.
+    const d = applyPolicy(base(), input({ currentModel: 'sonnet', currentEffort: undefined, auto: { model: true, effort: true } }),
+      { model: { choice: 'haiku', confidence: 0.95 }, effort: { choice: 'low', confidence: 0.98 } }, []);
+    expect(d.model).toBe('haiku');
+    expect(d.effort).toBeUndefined();
+    expect(d.notes).toContain("effort low not offered by haiku; the model's default");
+    expect(CLAUDE_DEFAULT_EFFORT.haiku).toBe('medium');
+    // Auto model with a saved low effort: the final check makes it medium.
+    const saved = applyPolicy(base(), input({ currentModel: 'sonnet', currentEffort: 'low', auto: { model: true } }), { model: { choice: 'haiku', confidence: 0.95 } }, []);
+    expect(saved).toMatchObject({ model: 'haiku', effort: 'medium' });
+    expect(saved.notes).toContain('haiku never runs at low');
+  });
+
+  it('a team haiku + low pick at 0.99 runs medium', () => {
+    const d = applyPolicy(base(), claudeTeam(), { subagent_model: { choice: 'haiku', confidence: 0.99 }, subagent_effort: { choice: 'low', confidence: 0.99 } }, []);
+    expect(d.team).toMatchObject({ model: 'haiku', effort: 'medium' });
+    // Even forced past the candidate filter, the final check holds.
+    const forced = applySubagentPolicy(base(), input({ team: { ...teamCandidates('claude', [{ id: 'haiku', about: 'x' }]), baseModel: 'haiku' } }), { subagent_effort: { choice: 'low', confidence: 0.99 } });
+    expect(forced.team).toMatchObject({ model: 'haiku', effort: 'medium' });
+    expect(forced.notes).toContain('haiku never runs at low');
+  });
+
+  it('a team at high effort below Opus runs on Opus; Fable stays Fable; medium stays put', () => {
+    const d = applyPolicy(base(), claudeTeam(), { subagent_model: { choice: 'sonnet', confidence: 0.9 }, subagent_effort: { choice: 'high', confidence: 0.7 } }, []);
+    expect(d.team).toMatchObject({ model: 'opus', effort: 'high', pickedModel: 'sonnet' });
+    expect(d.notes).toContain('team high effort runs on opus');
+    const fable = applyPolicy(base(), claudeTeam(), { subagent_model: { choice: 'fable', confidence: 0.9 }, subagent_effort: { choice: 'high', confidence: 0.7 } }, []);
+    expect(fable.team).toMatchObject({ model: 'fable', effort: 'high' });
+    expect(fable.notes).not.toContain('team high effort runs on opus');
+    const medium = applyPolicy(base(), claudeTeam(), { subagent_model: { choice: 'sonnet', confidence: 0.9 }, subagent_effort: { choice: 'medium', confidence: 0.9 } }, []);
+    expect(medium.team).toMatchObject({ model: 'sonnet', effort: 'medium' });
+  });
+
+  it('the team effort raise bar is 40% even on a medium lean; lowering and the main session keep theirs', () => {
+    expect(JEV_POLICY.teamEffortUpMin).toBe(0.4);
+    const raised = applyPolicy(base(), claudeTeam(), { subagent_effort: { choice: 'high', confidence: 0.45 } }, []);
+    expect(raised.team).toMatchObject({ model: 'opus', effort: 'high' });
+    expect(applyPolicy(base(), claudeTeam(), { subagent_effort: { choice: 'high', confidence: 0.39 } }, []).team!.effort).toBe('medium');
+    // Lowering the team still needs the lean's down bar.
+    expect(applyPolicy(base(), claudeTeam(), { subagent_effort: { choice: 'low', confidence: 0.45 } }, []).team!.effort).toBe('medium');
+    // The main session's raise bar is unchanged.
+    expect(applyPolicy(base(), input({ currentEffort: 'medium' }), { effort: { choice: 'high', confidence: 0.45 } }, []).effort).toBeUndefined();
+  });
+});
 
 describe('JevService', () => {
   it('meters each call and reports what is left of the synced balance', async () => {

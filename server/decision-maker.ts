@@ -56,13 +56,26 @@ export const EFFORT_CRITERIA: Record<string, string> = {
 };
 
 const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+/** Haiku never runs at low (owner, 2026-12-14: "remove ability to run Haiku
+ *  low"), so the picker is never offered it. */
+const HAIKU_EFFORTS = ['medium', 'high', 'xhigh', 'max'];
+const isHaiku = (model: string | undefined) => /haiku/i.test(model || '');
+
+/**
+ * The one rule for "Haiku never runs at low": Haiku + low becomes medium,
+ * anything else is returned unchanged. Applied wherever a turn's final model
+ * and effort are settled (the picker's policy, the team's, launch, delegates).
+ */
+export function noHaikuLow(model: string | undefined, effort: string | undefined): string | undefined {
+  return isHaiku(model) && effort === 'low' ? 'medium' : effort;
+}
 
 const CODEX_FAMILIES = /-(luna|terra|sol|astra)$/;
 
 /** Candidates for one turn. Codex uses the models the accounts actually offer. */
 export function jevCandidates(provider: 'claude' | 'codex', codexModels: ProviderModel[]): { models: JevCandidate[]; efforts: Record<string, string> } {
   if (provider === 'claude') {
-    return { models: CLAUDE_CANDIDATES.map((m) => ({ ...m, efforts: CLAUDE_EFFORTS })), efforts: pick(CLAUDE_EFFORTS) };
+    return { models: CLAUDE_CANDIDATES.map((m) => ({ ...m, efforts: isHaiku(m.id) ? HAIKU_EFFORTS : CLAUDE_EFFORTS })), efforts: pick(CLAUDE_EFFORTS) };
   }
   // The four current families only (owner, 2026-10-05): a legacy slug such as
   // gpt-5.5 is never offered to the picker, though a user can still choose it.

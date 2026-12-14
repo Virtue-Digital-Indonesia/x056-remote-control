@@ -127,6 +127,10 @@ describe('the validator', () => {
     expect(refused).toContain('invalid model "gpt-6-astra" for codex');
     expect(refused).toContain('Codex models (efforts): gpt-6.2-sol (low|high|ultra).');
     expect(message(() => ok('gpt-9-imaginary', 'high', before))).toContain('invalid model "gpt-9-imaginary" for codex');
+    // GPT-6.3 Astra before any account lists it: passes against a 6.2-only catalog.
+    const astra62 = [{ slug: 'gpt-6.2-astra', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] }];
+    expect(ok('gpt-6.3-astra', 'xhigh', astra62)).toBe('gpt-6.3-astra');
+    expect(ok('gpt-6.2-astra', 'ultra', astra62)).toBe('gpt-6.2-astra');
   });
 
   it('accepts concrete choices, full Claude ids and legacy Codex ids that map forward', () => {

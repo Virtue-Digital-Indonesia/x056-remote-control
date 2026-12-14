@@ -4,7 +4,7 @@ import { AccountRegistry, type Account } from '../src/accounts.js';
 import { getAdapter } from '../src/adapters/registry.js';
 import { EventLog } from '../src/eventlog.js';
 import { loginExpiry } from '../src/login-expiry.js';
-import { spawnJsonlTurn, type TurnHandle } from '../src/turn.js';
+import { claudeSpawnEnv, spawnJsonlTurn, type TurnHandle } from '../src/turn.js';
 import type { RawEvent } from '../src/types.js';
 
 /** Long enough for a token refresh plus one tiny turn. Killing a CLI in the
@@ -60,7 +60,7 @@ export class SigninTester {
       this.o.claudePath || 'claude',
       ['-p', 'Reply with the single word OK', '--model', 'haiku', '--output-format', 'stream-json', '--verbose', '--no-session-persistence'],
       cwd,
-      { ...process.env, [adapter.configEnvVar]: acct.configDir, WRITING_STYLE_HOOK: 'off' },
+      claudeSpawnEnv(acct.configDir, process.env, { WRITING_STYLE_HOOK: 'off' }),
       (e) => {
         const v = adapter.classify(e);
         if (v.kind === 'limited') {

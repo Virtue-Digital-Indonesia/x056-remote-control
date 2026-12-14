@@ -1,4 +1,5 @@
 import { spawn, execFile } from 'node:child_process';
+import { claudeSpawnEnv } from '../src/turn.js';
 import { createInterface } from 'node:readline';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
@@ -110,7 +111,7 @@ export class ChatCapabilities {
     if (provider === 'codex') {
       try { native = await codexInventory(account.configDir, chat.cwd); errors.push(...native.errors); } catch { errors.push('Provider tool discovery unavailable'); }
     } else {
-      try { claudeHealth = (await exec(this.claudePath, ['mcp','list'], { cwd: chat.cwd, env: { ...process.env, CLAUDE_CONFIG_DIR: account.configDir }, timeout: 30_000, maxBuffer: 1024 * 1024 })).stdout; } catch { errors.push('MCP connection check unavailable'); }
+      try { claudeHealth = (await exec(this.claudePath, ['mcp','list'], { cwd: chat.cwd, env: claudeSpawnEnv(account.configDir), timeout: 30_000, maxBuffer: 1024 * 1024 })).stdout; } catch { errors.push('MCP connection check unavailable'); }
     }
     let skills: { name: string; path: string; description?: string; enabled?: boolean; pluginId?: string }[] = native?.skills ?? [];
     if (provider === 'claude') {

@@ -60,7 +60,7 @@ enum ModelCatalog {
         case "opus": return "Deep reasoning for long, multi-step work"
         case "sonnet": return "Balanced and quick, the everyday choice"
         case "haiku": return "Fastest and cheapest, for small edits"
-        case "gpt-6-astra": return "Strongest, for long multi-step work"
+        case "gpt-6-astra", "gpt-6.3-astra": return "Strongest, for long multi-step work"
         case "gpt-6.1-sol": return "Newest frontier model, rolling out by plan"
         case "gpt-5.6-terra": return "Fast and balanced, the house default"
         default: return ""

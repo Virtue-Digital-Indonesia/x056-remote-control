@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { spawnJsonlTurn } from '../src/turn.js';
+import { CLAUDE_ACCOUNT_DIALOG_ENV, spawnJsonlTurn } from '../src/turn.js';
 import { getAdapter } from '../src/adapters/registry.js';
 import { AccountAnalytics } from '../src/account-analytics.js';
 import type { Account, AccountRegistry } from '../src/accounts.js';
@@ -129,6 +129,7 @@ export const generateTitle: TitleGenerator = async (input) => {
     args,
     cwd,
     {
+      ...(input.provider === 'claude' ? { [CLAUDE_ACCOUNT_DIALOG_ENV]: '1' } : {}),
       ...process.env,
       [adapter.configEnvVar]: input.account.configDir,
       WRITING_STYLE_HOOK: 'off',

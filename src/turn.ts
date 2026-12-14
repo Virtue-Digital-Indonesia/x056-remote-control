@@ -97,6 +97,32 @@ export interface TurnOptions {
  * CLIs (claude, codex) — only the argv and the per-account env var differ — so
  * each provider adapter builds those and delegates the rest here.
  */
+/**
+ * Claude Code 2.1.333 writes `keep_alive` lines into stream-json output (shape
+ * not documented in this repo; assumed `{"type":"keep_alive", ...}`). They are
+ * transport noise, never session content: counted as output they would make
+ * an idle persistent process look "working" forever (violet spinner, no
+ * eviction, the deployer never sees idle). Every Claude stream reader drops
+ * them. Cheap on the hot path: only a short line naming keep_alive is parsed.
+ */
+export function isKeepAliveEvent(e: unknown): boolean {
+  return !!e && typeof e === 'object' && (e as { type?: unknown }).type === 'keep_alive';
+}
+
+export function isKeepAliveLine(line: string): boolean {
+  if (line.length > 1024 || !line.includes('keep_alive')) return false;
+  try { return isKeepAliveEvent(JSON.parse(line)); } catch { return false; }
+}
+
+/** A partial line still being buffered: true when it already reads as the start
+ *  of a keep_alive, so its arrival is not taken for output either. */
+export function looksLikeKeepAlivePrefix(partial: string): boolean {
+  if (partial.length > 1024) return false;
+  const p = partial.replace(/\s+/g, '');
+  const k = '{"type":"keep_alive"';
+  return k.startsWith(p) || p.startsWith(k);
+}
+
 export function spawnJsonlTurn(
   bin: string,
   args: string[],
@@ -123,7 +149,9 @@ export function spawnJsonlTurn(
   rl.on('line', (line) => {
     if (!line.trim().startsWith('{')) return;
     try {
-      onEvent(JSON.parse(line) as RawEvent);
+      const e = JSON.parse(line) as RawEvent;
+      if (isKeepAliveEvent(e)) return;
+      onEvent(e);
     } catch {
       // partial/garbled line — ignore
     }
@@ -177,6 +205,22 @@ export function disallowedToolsArgs(list: string[] | undefined): string[] {
   return tools.length ? ['--disallowedTools', tools.join(',')] : [];
 }
 
+/**
+ * Claude Code 2.1.341 made `claude -p` stop before continuing a session that
+ * another account (or API key) started, unless `--allow-account-switch` or
+ * `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`. Failover is exactly that: `--resume
+ * <id>` under the next account's CLAUDE_CONFIG_DIR over the shared projects/
+ * tree. So every Claude spawn carries the variable. It goes in the ENV, never
+ * argv: argv is the persistent process's identity, and a new flag there would
+ * respawn every conversation. The Dockerfile sets it too; this default makes a
+ * non-Docker run behave the same. An explicit value in `base` wins.
+ */
+export const CLAUDE_ACCOUNT_DIALOG_ENV = 'CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG';
+
+export function claudeSpawnEnv(configDir: string, base: NodeJS.ProcessEnv = process.env, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  return { [CLAUDE_ACCOUNT_DIALOG_ENV]: '1', ...base, ...extra, CLAUDE_CONFIG_DIR: configDir };
+}
+
 export function oneShotClaudeArgs(opts: TurnOptions, env: NodeJS.ProcessEnv = process.env): string[] {
   return [
     '-p',
@@ -209,7 +253,7 @@ export function startTurn(opts: TurnOptions): TurnHandle {
     opts.claudePath ?? opts.binPath ?? 'claude',
     args,
     opts.cwd,
-    { ...process.env, CLAUDE_CONFIG_DIR: opts.configDir },
+    claudeSpawnEnv(opts.configDir),
     partials ? (e) => { if (e.type === 'stream_event') { try { opts.onDelta?.(e); } catch { /* never break the stream */ } } else opts.onEvent(e); } : opts.onEvent,
   );
 }

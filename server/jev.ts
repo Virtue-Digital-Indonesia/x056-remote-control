@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readState, writeState } from './workspace-store.js';
+import { noHaikuLow } from './decision-maker.js';
 
 /**
  * Jev (TypeSafe AI's "System One" decision model) as a per-turn model/effort
@@ -130,6 +131,10 @@ export const JEV_POLICY = {
   // Lowering costs quality and a human round trip when wrong; raising costs
   // tokens. So a pick BELOW the turn's own choice needs more confidence.
   effortDownMin: 0.65, modelDownMin: 0.65,
+  // The agent team's effort RAISE bar is the lean's, capped here (owner,
+  // 2026-12-14: "allow running Opus high subagents whenever necessary"). Only
+  // raises; lowering the team and the main session keep the lean bars.
+  teamEffortUpMin: 0.4,
 };
 
 /**
@@ -439,7 +444,7 @@ export interface DecisionContext {
 
 /** Ranks for "is this pick a downgrade?". Unknown ids are never ranked. */
 const EFFORT_RANK = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
-const MODEL_RANK: Record<string, number> = { haiku: 1, sonnet: 2, opus: 3, fable: 4, 'gpt-6-luna': 1, 'gpt-5.6-terra': 2, 'gpt-6-sol': 3, 'gpt-6.1-sol': 3, 'gpt-6.2-sol': 3, 'gpt-6-astra': 4, 'gpt-6.2-astra': 4, 'gpt-6.1-terra': 2 };
+const MODEL_RANK: Record<string, number> = { haiku: 1, sonnet: 2, opus: 3, fable: 4, 'gpt-6-luna': 1, 'gpt-5.6-terra': 2, 'gpt-6-sol': 3, 'gpt-6.1-sol': 3, 'gpt-6.2-sol': 3, 'gpt-6-astra': 4, 'gpt-6.2-astra': 4, 'gpt-6.3-astra': 4, 'gpt-6.1-terra': 2 };
 const lower = (rank: (x: string) => number, pick: string, cur?: string) => { if (!cur) return false; const a = rank(pick), b = rank(cur); return a >= 0 && b >= 0 && a < b; };
 const higher = (rank: (x: string) => number, pick: string, cur?: string) => { if (!cur) return false; const a = rank(pick), b = rank(cur); return a >= 0 && b >= 0 && a > b; };
 const effortRank = (e: string) => EFFORT_RANK.indexOf(e);
@@ -535,6 +540,9 @@ export function applyPolicy(
     else if (e.choice === cur) out.notes.push(`effort unchanged (${cur} is the default)`);
     else { out.effort = e.choice; out.notes.push(`effort -> ${e.choice}`); }
   }
+  // Haiku never runs at low: checked on what the turn will really run with.
+  const ranEffort = out.effort ?? input.currentEffort;
+  if (noHaikuLow(out.model ?? input.currentModel, ranEffort) !== ranEffort) { out.effort = 'medium'; out.notes.push('haiku never runs at low'); }
   return input.team ? applySubagentPolicy(out, input, answers) : out;
 }
 
@@ -571,13 +579,20 @@ export function applySubagentPolicy(d: JevDecision, input: JevDecisionInput, ans
     const allowed = t.models.find((c) => c.id === team.model)?.efforts;
     const offered = !(allowed && allowed.length && !allowed.includes(e.choice));
     const down = lower(effortRank, e.choice, t.baseEffort), up = higher(effortRank, e.choice, t.baseEffort);
-    const floor = up ? bars.effortUp : down ? bars.effortDown : JEV_POLICY.effortMin;
+    const floor = up ? Math.min(bars.effortUp, JEV_POLICY.teamEffortUpMin) : down ? bars.effortDown : JEV_POLICY.effortMin;
     if (!known) out.notes.push(`team effort ${e.choice} is not a candidate; kept`);
     else if (e.choice === t.baseEffort) out.notes.push('team effort unchanged');
     else if ((e.confidence ?? 0) < floor) out.notes.push(`team effort ${e.choice} only ${pct(e.confidence)} sure (needs ${pct(floor)}${down ? ' to go lower' : up ? ' to go higher' : ''}${leanNote}); kept`);
     else if (!offered) out.notes.push(`team effort ${e.choice} not offered by ${team.model}; kept`);
     else { team.effort = e.choice; out.notes.push(`team effort -> ${e.choice}`); }
   }
+  // Hard legwork gets the strong model: a team at high effort on a model
+  // ranked below Opus runs on Opus (Fable stays Fable).
+  if (team.effort === 'high' && team.model && modelRank(team.model) >= 0 && modelRank(team.model) < (MODEL_RANK.opus)
+    && input.provider === 'claude' && t.models.some((c) => c.id === 'opus')) {
+    team.model = 'opus'; out.notes.push('team high effort runs on opus');
+  }
+  if (noHaikuLow(team.model, team.effort) !== team.effort) { team.effort = 'medium'; out.notes.push('haiku never runs at low'); }
   out.team = team;
   return out;
 }

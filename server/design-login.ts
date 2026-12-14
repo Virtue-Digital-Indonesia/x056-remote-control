@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { claudeSpawnEnv } from '../src/turn.js';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -90,7 +91,7 @@ function defaultSpawn(configDir: string, claudePath: string | undefined, cwd: st
   // NOTE: no --dangerously-skip-permissions — it would block the login.
   return spawn('script', ['-qec', bin, '/dev/null'], {
     cwd,
-    env: { ...process.env, CLAUDE_CONFIG_DIR: configDir, COLUMNS: '1000', TERM: 'xterm-256color' },
+    env: claudeSpawnEnv(configDir, process.env, { COLUMNS: '1000', TERM: 'xterm-256color' }),
     stdio: ['pipe', 'pipe', 'pipe'],
   });
 }

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { claudeSpawnEnv } from '../src/turn.js';
 import { existsSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AccountRegistry } from '../src/accounts.js';
@@ -86,7 +87,7 @@ export class McpServerManager {
   private run(provider: ProviderId, configDir: string, args: string[]): Promise<{ ok: boolean; stdout: string; stderr: string }> {
     const env = provider === 'codex'
       ? { ...process.env, CODEX_HOME: configDir }
-      : { ...process.env, CLAUDE_CONFIG_DIR: configDir };
+      : claudeSpawnEnv(configDir);
     return new Promise((resolve) => {
       execFile(this.bin(provider), ['mcp', ...args], { env, timeout: this.timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
         resolve({ ok: !err, stdout: stdout ?? '', stderr: stderr ?? '' });

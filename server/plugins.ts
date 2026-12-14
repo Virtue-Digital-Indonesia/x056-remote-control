@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { claudeSpawnEnv } from '../src/turn.js';
 import { AccountRegistry } from '../src/accounts.js';
 import type { ProviderId } from '../src/provider.js';
 
@@ -111,7 +112,7 @@ export class PluginManager {
   private run(provider: ProviderId, configDir: string, args: string[]): Promise<{ ok: boolean; stdout: string; stderr: string }> {
     const env = provider === 'codex'
       ? { ...process.env, CODEX_HOME: configDir }
-      : { ...process.env, CLAUDE_CONFIG_DIR: configDir };
+      : claudeSpawnEnv(configDir);
     return new Promise((resolve) => {
       execFile(
         this.bin(provider),

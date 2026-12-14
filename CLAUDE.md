@@ -372,7 +372,8 @@ failover happens to land on the right one — which reads as "randomly broken":
   a thread tier is never left stuck) and as `-c service_tier=` on the one-shot
   path. It is NOT process identity, so toggling it never respawns. Tiers come
   from each account's `models_cache.json` `service_tiers`; Ultrafast is on the
-  highest plans and on GPT-6.1-Sol / GPT-6-Astra only. `turnStarter` runs
+  highest plans and only on models whose catalog lists it (GPT-6.3-Astra has
+  Fast only). `turnStarter` runs
   `codexSpeedForAccount` on the account AND the model the turn really runs on
   (after the model fallback and a Jev pick): Ultrafast steps down to Fast, Fast
   to off, with a `speed_fallback` event and banner, and a tier the catalog does
@@ -521,6 +522,16 @@ message per turn over `--input-format stream-json`. A turn now ends at the
   turn's classifier a limit verdict is meaningless — but the UI still needs the
   work. Before this, 28 seconds of real work went only to the CLI's own
   transcript and the conversation simply looked dead.
+- **Claude Code 2.1.333+ / 2.1.341+ (2026-12-14).** stream-json carries
+  `keep_alive` lines: every Claude reader drops them, and the pool stamps
+  `lastOutput` per real line (never for a keep_alive, whole or still
+  buffering), or every idle process would look working forever and the
+  deployer would never see idle. And `claude -p` stops before continuing
+  another account's session unless `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`
+  (or `--allow-account-switch`): failover IS that, so every Claude spawn gets
+  the variable through `claudeSpawnEnv` (src/turn.ts) and the Dockerfile ENV.
+  Env only, never argv: argv is process identity. Neither was verified
+  against a live CLI.
 - Bounded: `X056_PERSISTENT_TTL_MS` (30 min without output) and
   `X056_PERSISTENT_MAX` (6 live; was 4, below the number of conversations
   actually in play). Eviction skips anything still **working** and never the
@@ -761,7 +772,11 @@ the thread they come from uses them together, and so do we now.
   `applySubagentPolicy` uses the same lean bars, measured from the team's
   own base -- Claude Opus/medium, Codex the main session's model this turn
   at medium -- with no switching gap and no Auto; a missing, off-list, weak
-  or (Codex) not-offered pick keeps the base. Candidates: the main pick's
+  or (Codex) not-offered pick keeps the base. **Opus high whenever Jev says
+  so (2026-12-14, owner)**: the team's effort RAISE bar is the lower of the
+  lean's and `JEV_POLICY.teamEffortUpMin` (0.4), and a team that ends at high
+  on Haiku or Sonnet runs on Opus ("team high effort runs on opus"; Fable
+  stays Fable). Candidates: the main pick's
   model list; efforts low/medium/high on Claude, up to xhigh on Codex.
   **The choice rides in the turn's MESSAGE**, one line before the sender
   marker (`[Agent team this turn: ...]`, `teamTurnLine` + `withTeamLine`),
@@ -912,7 +927,10 @@ the thread they come from uses them together, and so do we now.
   chat ("Jev · Opus · Medium · Changed this turn") via the conversation
   journal, so reloads keep it. Slow (3 s), failed or keyless = no change. Candidates:
   haiku/sonnet/opus/fable on Claude (Haiku offered again since Haiku 5.5, 1M
-  context, owner 2026-10-09; Fable allowed despite usage credits, owner
+  context, owner 2026-10-09, but **never at effort low** (owner 2026-12-14):
+  Haiku's candidates are medium..max, `noHaikuLow` clamps the main pick, the
+  team pick, a saved choice at launch and delegates to medium, and the MCP
+  new-conversation guard refuses haiku+low; Fable allowed despite usage credits, owner
   2026-10-05; `fable` = Fable 5.2, and a saved `claude-fable-5-1` /
   `claude-fable-5` id is rewritten to `fable` at load by `currentClaudeModel`,
   since the owner retired 5.1 from the selector), and on Codex the

@@ -95,7 +95,8 @@ describe('SessionManager: Jev is the default picker', () => {
     const sid = mgr.start('first', undefined, { model: 'sonnet', effort: 'high' }, p.id);
     await waitFor(() => calls.length === 1 && !mgr.snapshot().running);
     expect(decide).toHaveBeenCalledTimes(1);
-    expect(calls[0]).toMatchObject({ model: 'haiku', effort: 'low' });
+    // The pick says haiku/low; Haiku never runs at low, so launch runs medium.
+    expect(calls[0]).toMatchObject({ model: 'haiku', effort: 'medium' });
     const row = mgr.listConversations(p.id).find((c) => c.sessionId === sid)!;
     expect(row.helpers).toBeUndefined(); // nothing saved...
     expect(row.effectiveRouter).toBe('jev'); // ...and Jev runs

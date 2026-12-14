@@ -171,6 +171,12 @@ describe('cost estimation', () => {
     expect(c.usd).toBeCloseTo((2 + 10 + 0.1) + (8 + 40 + 0.4) + (1 + 5 + 0.05));
   });
 
+  it('prices GPT-6.3 Astra at list price', () => {
+    const c = estimateCost(usage({ 'gpt-6.3-astra': { input: 1e6, output: 1e6, cacheRead: 1e6 } }));
+    expect(c.unpriced).toEqual([]);
+    expect(c.usd).toBeCloseTo(8 + 40 + 0.4);
+  });
+
   it('names an unpriced model instead of blanking the whole figure', () => {
     // One unknown model used to return null, hiding the cost of everything else.
     const c = estimateCost(usage({ 'claude-opus-5': { output: 1e6 }, 'claude-unknown-9': { output: 1e6 } }));

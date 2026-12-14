@@ -10,6 +10,7 @@ const SUCCESSOR: Record<string, string> = {
   'gpt-6-sol': 'gpt-6.1-sol',
   'gpt-6.1-sol': 'gpt-6.2-sol',
   'gpt-6-astra': 'gpt-6.2-astra',
+  'gpt-6.2-astra': 'gpt-6.3-astra',
   'gpt-5.6-terra': 'gpt-6.1-terra',
   'gpt-5.6-luna': 'gpt-6-luna',
 };
@@ -52,6 +53,18 @@ export function currentCodexPrefs(model: string, effort: string): { model: strin
   return { model: current, effort: current === 'gpt-6-luna' && effort === 'ultra' ? 'max' : effort };
 }
 
+/**
+ * Catalog efforts that are modes, not reasoning levels: never offered as a
+ * choice. GPT-6.3-Astra (codex 0.177) lists `persistent`, which Codex sends to
+ * the API as effort disabled.
+ */
+const SPECIAL_EFFORTS = new Set(['persistent']);
+
+/** The catalog's reasoning levels that may be offered as an effort. */
+export function codexChoiceEfforts(levels: { effort?: string }[] | undefined): string[] {
+  return (levels ?? []).map((l) => l.effort ?? '').filter((e) => !!e && !SPECIAL_EFFORTS.has(e));
+}
+
 interface CachedModel { slug?: string; supported_reasoning_levels?: { effort?: string }[] }
 
 /** The account's own catalog, as its CLI last cached it; undefined when unknown. */
@@ -59,7 +72,7 @@ export function offeredCodexModels(configDir: string): Map<string, string[]> | u
   try {
     const cache = JSON.parse(readFileSync(join(configDir, 'models_cache.json'), 'utf8')) as { models?: CachedModel[] };
     if (!Array.isArray(cache.models) || !cache.models.length) return undefined;
-    return new Map(cache.models.filter((m) => m.slug).map((m) => [m.slug!, (m.supported_reasoning_levels ?? []).map((l) => l.effort ?? '').filter(Boolean)]));
+    return new Map(cache.models.filter((m) => m.slug).map((m) => [m.slug!, codexChoiceEfforts(m.supported_reasoning_levels)]));
   } catch {
     return undefined;
   }

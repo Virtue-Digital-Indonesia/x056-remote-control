@@ -10,6 +10,9 @@ export const PROVIDERS = ['claude', 'codex'];
 export const CLAUDE_MODELS = ['fable', 'opus', 'sonnet', 'haiku'];
 /** The panel's Claude effort select (Auto excluded). */
 export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'];
+/** Haiku never runs at low (owner, 2026-12-14): medium..max only. */
+export const HAIKU_EFFORTS = ['medium', 'high', 'xhigh', 'max'];
+const HAIKU = /haiku/i;
 /** Used only when no Codex account has a catalog cached yet. */
 export const CODEX_FALLBACK_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 
@@ -75,6 +78,7 @@ export function checkNewConversationChoice(input, opts = {}) {
   if (providerOk && provider === 'claude') {
     if (modelOk && !(CLAUDE_ALIAS.test(model) || CLAUDE_FULL_ID.test(model))) invalid.push(`model ${JSON.stringify(model)} for claude`);
     if (effortOk && !CLAUDE_EFFORTS.includes(effort)) invalid.push(`effort ${JSON.stringify(effort)} for claude`);
+    else if (effortOk && modelOk && HAIKU.test(model) && !HAIKU_EFFORTS.includes(effort)) invalid.push(`effort ${JSON.stringify(effort)} for ${model} (Haiku runs at ${HAIKU_EFFORTS.join(', ')})`);
   }
   if (providerOk && provider === 'codex') {
     if (modelOk && (CLAUDE_ALIAS.test(model) || CLAUDE_FULL_ID.test(model))) invalid.push(`model ${JSON.stringify(model)} for codex (that is a Claude model)`);

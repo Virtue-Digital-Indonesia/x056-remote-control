@@ -2,7 +2,7 @@ import type { ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import type { RawEvent } from './types.js';
 import { partialMessagesEnabled, permissionPromptsArgs } from './stream-delta.js';
-import { disallowedToolsArgs, normalizeDisallowedTools, type TurnOptions } from './turn.js';
+import { claudeSpawnEnv, disallowedToolsArgs, isKeepAliveEvent, normalizeDisallowedTools, type TurnOptions } from './turn.js';
 
 /**
  * The wire-format-specific half of a persistent session.
@@ -121,7 +121,7 @@ export class ClaudeTransport implements Transport {
       ...disallowedToolsArgs(o.disallowedTools),
       ...(o.mode === 'new' ? ['--session-id', o.sessionId] : ['--resume', o.sessionId]),
     ];
-    return { bin: o.claudePath ?? o.binPath ?? 'claude', args, env: { ...process.env, CLAUDE_CONFIG_DIR: o.configDir } };
+    return { bin: o.claudePath ?? o.binPath ?? 'claude', args, env: claudeSpawnEnv(o.configDir) };
   }
 
   open(st: TransportState): { ready: boolean } { st.ext.ready = true; return { ready: true }; }
@@ -142,6 +142,8 @@ export class ClaudeTransport implements Transport {
     try { e = JSON.parse(line) as RawEvent; } catch { return { events: [], turnEnded: false }; }
     // A control_response answers our interrupt; protocol, not session content.
     if (e.type === 'control_response') return { events: [], turnEnded: false };
+    // Liveness noise (CLI 2.1.333+); the pool drops it before ingest too.
+    if (isKeepAliveEvent(e)) return { events: [], turnEnded: false };
     if (e.type === 'result' && e.parent_tool_use_id) return { events: [], turnEnded: false };
     return { events: [e], turnEnded: e.type === 'result' };
   }

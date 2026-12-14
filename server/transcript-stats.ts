@@ -91,6 +91,9 @@ interface CacheEntry extends TranscriptStats {
 // https://platform.claude.com/docs/en/about-claude/pricing
 export const PRICE_DATE = '2026-10-08';
 const PRICES: Record<string, { in: number; out: number; cached?: number }> = {
+  // Verified 2026-12-14 (Standard, short context), same as GPT-6.2 Astra.
+  // https://developers.openai.com/api/docs/models/gpt-6.3-astra
+  'gpt-6.3-astra': { in: 8, out: 40, cached: 0.4 },
   // Verified 2026-11-20 (Standard, short context; over 272K input costs more).
   // https://developers.openai.com/api/docs/models/gpt-6.2-sol
   'gpt-6.2-sol': { in: 2, out: 10, cached: 0.1 },

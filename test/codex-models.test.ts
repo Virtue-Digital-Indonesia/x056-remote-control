@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { codexAdapter } from '../src/adapters/codex.js';
-import { codexTurnForAccount, currentCodexModel, olderCodexModels } from '../src/codex-model-policy.js';
+import { codexChoiceEfforts, codexTurnForAccount, currentCodexModel, offeredCodexModels, olderCodexModels } from '../src/codex-model-policy.js';
 
 /** A CODEX_HOME holding a models_cache.json as the CLI writes it. */
 function home(slugs: string[], ageMs = 0): string {
@@ -97,7 +97,7 @@ describe('GPT-6.2 Sol, GPT-6.2 Astra and GPT-6.1 Terra (codex 0.171.0)', () => {
     expect(currentCodexModel('gpt-6.1-sol')).toBe('gpt-6.2-sol');
     expect(currentCodexModel('gpt-6-sol')).toBe('gpt-6.2-sol');
     expect(currentCodexModel('gpt-5.6-sol')).toBe('gpt-6.2-sol');
-    expect(currentCodexModel('gpt-6-astra')).toBe('gpt-6.2-astra');
+    expect(currentCodexModel('gpt-6-astra')).toBe('gpt-6.3-astra');
     expect(currentCodexModel('gpt-5.6-terra')).toBe('gpt-6.1-terra');
     expect(olderCodexModels('gpt-6.2-sol')).toEqual(['gpt-6.1-sol', 'gpt-6-sol', 'gpt-5.6-sol']);
     expect(olderCodexModels('gpt-6.2-astra')).toEqual(['gpt-6-astra']);
@@ -118,5 +118,44 @@ describe('GPT-6.2 Sol, GPT-6.2 Astra and GPT-6.1 Terra (codex 0.171.0)', () => {
     expect(codexTurnForAccount(old, 'gpt-6.1-terra', 'medium')).toEqual({ model: 'gpt-5.6-terra', effort: 'medium' });
     const fresh = home(['gpt-6.2-sol', 'gpt-6.1-sol']);
     expect(codexTurnForAccount(fresh, 'gpt-6.2-sol', 'medium')).toEqual({ model: 'gpt-6.2-sol', effort: 'medium' });
+  });
+});
+
+describe('GPT-6.3 Astra (codex 0.177)', () => {
+  /** A CODEX_HOME whose catalog lists each slug with the given efforts. */
+  function homeWith(models: Record<string, string[]>, ageMs = 0): string {
+    const dir = mkdtempSync(join(tmpdir(), 'x056-models-'));
+    const path = join(dir, 'models_cache.json');
+    writeFileSync(path, JSON.stringify({ models: Object.entries(models).map(([slug, efforts]) => ({ slug, display_name: slug, visibility: 'list', supported_reasoning_levels: efforts.map((effort) => ({ effort })), default_reasoning_level: 'medium' })) }));
+    const t = new Date(Date.now() - ageMs);
+    utimesSync(path, t, t);
+    return dir;
+  }
+  const ASTRA_63 = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
+
+  it('maps GPT-6 and GPT-6.2 Astra forward and knows the line back', () => {
+    expect(currentCodexModel('gpt-6-astra')).toBe('gpt-6.3-astra');
+    expect(currentCodexModel('gpt-6.2-astra')).toBe('gpt-6.3-astra');
+    expect(olderCodexModels('gpt-6.3-astra')).toEqual(['gpt-6.2-astra', 'gpt-6-astra']);
+  });
+
+  it('hides GPT-6.2 Astra once any account lists 6.3, keeps it while none does', () => {
+    const fresh = home(['gpt-6.3-astra', 'gpt-6.2-astra']);
+    const old = home(['gpt-6.2-astra'], 60_000);
+    expect(codexAdapter.listModels!([fresh, old]).map((m) => m.slug)).toEqual(['gpt-6.3-astra']);
+    expect(codexAdapter.listModels!([old]).map((m) => m.slug)).toEqual(['gpt-6.2-astra']);
+  });
+
+  it('runs a 6.3 turn on 6.2 on an account without it', () => {
+    expect(codexTurnForAccount(home(['gpt-6.2-astra', 'gpt-6-astra']), 'gpt-6.3-astra', 'medium')).toEqual({ model: 'gpt-6.2-astra', effort: 'medium' });
+    expect(codexTurnForAccount(home(['gpt-6.3-astra']), 'gpt-6.3-astra', 'medium')).toEqual({ model: 'gpt-6.3-astra', effort: 'medium' });
+  });
+
+  it('never offers the persistent mode as an effort; ultra stays', () => {
+    const dir = homeWith({ 'gpt-6.3-astra': ASTRA_63 });
+    const [m] = codexAdapter.listModels!([dir]);
+    expect(m.efforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
+    expect(offeredCodexModels(dir)?.get('gpt-6.3-astra')).not.toContain('persistent');
+    expect(codexChoiceEfforts([{ effort: 'ultra' }, { effort: 'persistent' }, {}])).toEqual(['ultra']);
   });
 });
