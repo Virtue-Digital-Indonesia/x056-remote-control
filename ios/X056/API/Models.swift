@@ -324,12 +324,15 @@ struct AutopilotState: Decodable, Sendable, Hashable {
     var pauseReason: String?
     /// Sent with every step, after the "keep going" prompt.
     var instruction: String?
+    /// "Run until the task list is done" (newer gateways only).
+    var untilTasksDone: Bool?
 }
 
 /// What autopilot last ran with in a conversation, to prefill a restart.
 struct AutopilotLast: Decodable, Sendable {
     let count: Int?
     let instruction: String?
+    let untilTasksDone: Bool?
 }
 
 struct AutopilotBody: Encodable, Sendable {
@@ -337,6 +340,8 @@ struct AutopilotBody: Encodable, Sendable {
     let sessionId: String
     let count: Int
     let instruction: String?
+    /// nil is left out of the JSON, so an older gateway never sees it.
+    var untilTasksDone: Bool? = nil
 }
 
 struct AutopilotInstructionBody: Encodable, Sendable {

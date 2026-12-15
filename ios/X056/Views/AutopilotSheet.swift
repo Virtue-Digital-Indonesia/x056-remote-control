@@ -8,7 +8,10 @@ struct AutopilotSheet: View {
     @Environment(\.dismiss) private var dismiss
     let projectId: String
     let sessionId: String
+    /// For "Run until the task list is done"; nil on older call sites.
+    var taskList: TaskListStore? = nil
 
+    @State private var untilTasksDone = false
     @State private var steps = 20
     @State private var instruction = ""
     /// The instruction as the gateway has it, to tell an edit from none.
@@ -46,6 +49,7 @@ struct AutopilotSheet: View {
                 VStack(alignment: .leading, spacing: 18) {
                     statusCard
                     if !running { stepsCard }
+                    if !running { tasksCard }
                     instructionCard
                     Label("Autopilot stops when a reply says it is done, when the steps run out, or when a turn fails. Stop it any time.", systemImage: "info.circle")
                         .font(.footnote)
@@ -117,6 +121,7 @@ struct AutopilotSheet: View {
     private var headline: String {
         guard let state else { return "Keep this conversation going" }
         if state.paused == true { return "Paused" }
+        if state.untilTasksDone == true { return "Until the task list is done" }
         if let count = state.count { return "\(state.remaining) of \(count) steps left" }
         return "\(state.remaining) steps left"
     }
@@ -124,6 +129,7 @@ struct AutopilotSheet: View {
     private var subline: String {
         guard let state else { return "After each turn the gateway sends \u{201C}keep going\u{201D}, until the task says it is done or the steps run out." }
         if state.paused == true { return state.pauseReason.map { "\($0). Start it again to carry on." } ?? "A turn did not finish. Start it again to carry on." }
+        if state.untilTasksDone == true { return "Keeps going until the task list is done, or \(state.remaining) steps run out." }
         return app.running.contains(sessionId) ? "Working on the current step." : "The next step starts in a moment."
     }
 
@@ -150,6 +156,23 @@ struct AutopilotSheet: View {
         }
         .padding(16)
         .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20, style: .continuous))
+    }
+
+    private var hasOpenTasks: Bool { (taskList?.active.count ?? 0) > 0 }
+
+    private var tasksCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("Run until the task list is done", isOn: $untilTasksDone)
+                .disabled(!hasOpenTasks)
+            Text(hasOpenTasks
+                 ? "Stops when every task is done. The steps above still cap the run."
+                 : "Add tasks first")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20, style: .continuous))
+        .onChange(of: hasOpenTasks) { _, has in if !has { untilTasksDone = false } }
     }
 
     private var instructionCard: some View {
@@ -241,7 +264,7 @@ struct AutopilotSheet: View {
                     Task {
                         await run {
                             if state?.paused == true { try await app.stopAutopilot(sessionId: sessionId) }
-                            try await app.startAutopilot(projectId: projectId, sessionId: sessionId, count: steps, instruction: supportsInstruction ? instruction : "")
+                            try await app.startAutopilot(projectId: projectId, sessionId: sessionId, count: steps, instruction: supportsInstruction ? instruction : "", untilTasksDone: untilTasksDone && hasOpenTasks)
                             savedInstruction = instruction
                         }
                     }
@@ -280,6 +303,7 @@ struct AutopilotSheet: View {
         guard !loaded else { return }
         loaded = true
         await app.loadAutopilot()
+        await taskList?.refresh(sessionId: sessionId)
         let last = await app.autopilotLast(projectId: projectId, sessionId: sessionId)
         if let state {
             steps = state.paused == true ? max(state.remaining, 1) : (state.count ?? state.remaining)
@@ -327,7 +351,7 @@ struct AutopilotBar: View {
                         .foregroundStyle(paused ? Color.orange : AutopilotSheet.tint)
                         .symbolEffect(.rotate, options: .repeating, isActive: working && !paused)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(paused ? "Autopilot paused" : state.count.map { "Autopilot · \(state.remaining) of \($0) left" } ?? "Autopilot · \(state.remaining) left")
+                        Text(paused ? "Autopilot paused" : state.untilTasksDone == true ? "Autopilot · until the task list is done" : state.count.map { "Autopilot · \(state.remaining) of \($0) left" } ?? "Autopilot · \(state.remaining) left")
                             .font(.subheadline.weight(.semibold))
                             .contentTransition(.numericText())
                         if let line = paused ? state.pauseReason : state.instruction, !line.isEmpty {

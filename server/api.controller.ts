@@ -2234,11 +2234,12 @@ export class ApiController {
 
   @Post('autopilot')
   @HttpCode(200)
-  setAutopilot(@Body() body: { projectId?: string; sessionId?: string; count?: number; prompt?: string; stopPhrase?: string; instruction?: string }): { ok: boolean } {
+  setAutopilot(@Body() body: { projectId?: string; sessionId?: string; count?: number; prompt?: string; stopPhrase?: string; instruction?: string; untilTasksDone?: boolean }): { ok: boolean } {
     if (!body?.projectId || !body?.sessionId || !body?.count) throw new BadRequestException('projectId, sessionId and count required');
     if (body.instruction !== undefined && typeof body.instruction !== 'string') throw new BadRequestException('instruction must be a string');
+    if (body.untilTasksDone !== undefined && typeof body.untilTasksDone !== 'boolean') throw new BadRequestException('untilTasksDone must be true or false');
     try {
-      this.manager.setAutopilot(body.projectId, body.sessionId, { count: body.count, prompt: body.prompt, stopPhrase: body.stopPhrase, instruction: body.instruction });
+      this.manager.setAutopilot(body.projectId, body.sessionId, { count: body.count, prompt: body.prompt, stopPhrase: body.stopPhrase, instruction: body.instruction, untilTasksDone: body.untilTasksDone });
       return { ok: true };
     } catch (err) {
       throw new BadRequestException((err as Error).message);

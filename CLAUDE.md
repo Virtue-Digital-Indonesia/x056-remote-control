@@ -1292,6 +1292,50 @@ Contract: `docs/question-tools-contract.md`.
   `<<<FOR_OWNER>>>`) from old transcripts. Owner view marks a turn shown only
   by `<<<FOR_OWNER>>>` or an ask_user / flag_needs_me call.
 
+## Task list per conversation (`server/tasks.ts`, 2026-12-15)
+
+Efran: "a task/todo list thing for each chat so agents know what still needs
+to be worked on". The built-in lists cannot do it: Claude Code (2.1.233+)
+leaves TaskCreate/TaskUpdate/TodoWrite out on Opus 4.8 / Sonnet 5 / Fable 5
+and newer, so none of our models has them, and Codex's `update_plan` is off
+by default and stores nothing. Draft (owner chose A as a POPUP that never
+pushes the chat, plus iOS): https://x056.think.val.id/x056-task-list-draft-2026-12-15.md;
+contract `docs/task-list-contract.md`.
+
+- **Storage**: gateway.sqlite migration 10, `conversation_tasks` (status
+  open / in_progress / blocked / done / dropped, assignee, blocked reason,
+  needs_owner, evidence, added_by, position, revision) and
+  `conversation_task_events` (history for a later agent-tree view). 50 tasks
+  not done/dropped per conversation.
+- **Routes** `GET /api/tasks`, `POST /api/tasks/add|update|remove`
+  (`server/tasks.controller.ts`); a stale `revision` is 409 `task_stale`.
+  Writers as the state store's `writerFor`: no marker = the owner (panel; done
+  needs no evidence), the conversation's own agent, a delegate on its
+  orchestrator's list; another chat, the Bot and the external /mcp are read
+  may ADD (owner: "Other chats and the Bot can also add tasks",
+  `TASKS_CROSS_CHAT_ADD = true`) but not change or remove; the external /mcp
+  is read only. Done is free (owner: "No, a free done",
+  `TASKS_DONE_NEEDS_EVIDENCE = false`); evidence is optional. Blocked +
+  `needsOwner` raises the existing Needs-you flag once. **Autopilot
+  `untilTasksDone`** (owner chose it): keeps stepping while tasks are open or
+  in progress, ends `done` when none are ("task list done") or only blocked
+  ones remain; budget and stop phrase still cap it; every recap ends with the
+  open tasks.
+- **MCP** `task_list`, `task_add`, `task_update`, `task_remove` (both
+  providers); `BASE_SYSTEM_NOTE` (5c) tells agents to keep it current.
+- **Every turn** carries an `[Open tasks]` section inside the
+  `[Shared memory reference]` wrapper (after pinned state), even when memory
+  is off, so every strip path removes it; max 20 items / 1,500 chars.
+- **Events**: `tasks_changed` (transient, refetch), and `task_notice
+  {messageId: task:<id>:<action>:<ms>, text}` for started / done / blocked,
+  journalled as a quiet notice row, `keep` in both owner-view rule sets.
+- **Panel**: `#tasksBar` above the composer, one fixed-height line with counts
+  and a segmented progress bar; the list is an out-of-flow popover anchored
+  above it (the chat and the composer never move; `test/browser/tasks-strip.cjs`
+  measures it); `+` menu "Add a task". **iOS**: a strip above the composer and a
+  sheet (`ios/X056/App/TaskList.swift`, `Views/TaskListViews.swift`), written
+  but unbuilt here: `docs/ios-task-list.patch` is for the Mac.
+
 ## External memory approvals over MCP (2026-11-02)
 
 Efran's external assistant reaches the gateway over the HTTP `/mcp` endpoint,

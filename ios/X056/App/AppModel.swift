@@ -500,10 +500,10 @@ final class AppModel {
         }
     }
 
-    func startAutopilot(projectId: String, sessionId: String, count: Int, instruction: String) async throws {
+    func startAutopilot(projectId: String, sessionId: String, count: Int, instruction: String, untilTasksDone: Bool = false) async throws {
         guard let client else { return }
         let text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
-        _ = try await client.post("/api/autopilot", AutopilotBody(projectId: projectId, sessionId: sessionId, count: count, instruction: text.isEmpty ? nil : text))
+        _ = try await client.post("/api/autopilot", AutopilotBody(projectId: projectId, sessionId: sessionId, count: count, instruction: text.isEmpty ? nil : text, untilTasksDone: untilTasksDone ? true : nil))
         await loadAutopilot()
     }
 

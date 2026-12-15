@@ -26,6 +26,7 @@ struct ComposerArea: View {
     /// Folded while reading back through history.
     @Binding var folded: Bool
     var jumpToLatest: () -> Void = {}
+    var openTasks: () -> Void = {}
     var openAutopilot: () -> Void = {}
     @Environment(AppModel.self) private var app
     @State private var showQueue = false
@@ -93,6 +94,10 @@ struct ComposerArea: View {
                 }
                 if let q = model.question {
                     QuestionCard(question: q, model: model, folded: typing)
+                }
+                if model.taskList.showsStrip {
+                    TaskStrip(store: model.taskList, open: openTasks)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if !model.queued.isEmpty {
                     QueueStrip(model: model) { showQueue = true }

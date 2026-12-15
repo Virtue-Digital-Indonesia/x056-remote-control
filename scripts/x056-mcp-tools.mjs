@@ -808,6 +808,41 @@ const STATE_TOOLS = [
 ];
 for (const [name, description, properties, required] of STATE_TOOLS)
   TOOLS.push({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } });
+
+// ---- per-conversation task list (docs/task-list-contract.md) ----
+const TASK_HELP = 'Keep the list current: add a task for each piece of work the owner asks for that takes more than one step, mark it in_progress when you start it, mark it done when it is done (evidence is optional: a short note on what shows it, e.g. tests pass: 48 passed), and when only the owner can unblock it set it blocked with needs_owner and a blocked_reason.';
+const TASK_STATUS = ['open', 'in_progress', 'blocked', 'done', 'dropped'];
+const TASK_TOOLS = [
+  [
+    'task_list',
+    'List a conversation\'s task list (yours by default; a delegate reads its orchestrator\'s): each task with id, title, status, assignee, blocked reason, evidence and revision, plus counts. Other conversations\' lists are readable; you may add to them (task_add) but not change or remove. ' + TASK_HELP,
+    { project_id: { type: 'string' }, session_id: { type: 'string' } },
+    [],
+  ],
+  [
+    'task_add',
+    'Add a task to YOUR conversation\'s task list (the owner sees it above the message box), or to another conversation\'s list with project_id and session_id (you may add there but not change or remove). ' + TASK_HELP + ' At most 50 tasks that are not done or dropped.',
+    { project_id: { type: 'string' }, session_id: { type: 'string' }, title: { type: 'string', minLength: 1, maxLength: 200 }, details: { type: 'string', maxLength: 2000 }, status: { type: 'string', enum: ['open', 'in_progress'] }, assignee: { type: 'string', maxLength: 80, description: 'who does it, e.g. "worker · Sonnet" or "delegate worker-2"' } },
+    ['title'],
+  ],
+  [
+    'task_update',
+    'Change a task on YOUR conversation\'s list by id (from task_list): status (open, in_progress, blocked, done, dropped), title, details, assignee, blocked_reason, needs_owner, evidence. evidence is optional: what shows it is done (e.g. tests pass: 48 passed). needs_owner (only with status blocked and a blocked_reason) flags this conversation as "Needs you" for the owner. revision is optional: a stale one is 409 task_stale with the current task. ' + TASK_HELP,
+    {
+      id: { type: 'string' }, status: { type: 'string', enum: TASK_STATUS }, title: { type: 'string', minLength: 1, maxLength: 200 }, details: { type: 'string', maxLength: 2000 },
+      assignee: { type: 'string', maxLength: 80 }, blocked_reason: { type: 'string', maxLength: 300 }, needs_owner: { type: 'boolean' }, evidence: { type: 'string', maxLength: 500, description: 'optional: what shows it is done' }, revision: { type: 'integer', minimum: 1 },
+    },
+    ['id'],
+  ],
+  [
+    'task_remove',
+    'Remove a task from YOUR conversation\'s list by id (a task added by mistake or no longer wanted). Prefer status dropped when the history should stay.',
+    { id: { type: 'string' }, reason: { type: 'string', maxLength: 300 } },
+    ['id'],
+  ],
+];
+for (const [name, description, properties, required] of TASK_TOOLS)
+  TOOLS.push({ name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } });
 TOOLS.push(...WORKSPACE_TOOLS);
 TOOLS.push(...CHAT_TOOLS);
 TOOLS.push(...PROJECT_FILE_TOOLS);
@@ -816,8 +851,8 @@ for (const tool of CHAT_TOOLS) OUTPUT_SCHEMAS[tool.name] = CHAT_OUTPUT;
 for (const tool of TOOLS) {
   if (!OUTPUT_SCHEMAS[tool.name]) throw new Error(`missing output schema: ${tool.name}`);
   tool.outputSchema = OUTPUT_SCHEMAS[tool.name];
-  const readOnly = /^(list_|read_|search_|get_|code_|wiki_)/.test(tool.name) || ['chat_status', 'memory_search', 'memory_read', 'memory_context','memory_source_search','memory_source_read','state_get','state_list','state_history'].includes(tool.name);
-  tool.annotations = { readOnlyHint: readOnly, destructiveHint: ['stop_chat', 'update_chat', 'stop_conversation', 'cancel_queued', 'cancel_scheduled', 'edit_queued', 'pause_scheduled', 'memory_update', 'memory_approve', 'memory_delete', 'dismiss_question'].includes(tool.name), idempotentHint: readOnly, openWorldHint: ['send_chat_message', 'send_message', 'message_self', 'schedule_task', 'answer_question'].includes(tool.name) };
+  const readOnly = /^(list_|read_|search_|get_|code_|wiki_)/.test(tool.name) || ['chat_status', 'memory_search', 'memory_read', 'memory_context','memory_source_search','memory_source_read','state_get','state_list','state_history','task_list'].includes(tool.name);
+  tool.annotations = { readOnlyHint: readOnly, destructiveHint: ['stop_chat', 'update_chat', 'stop_conversation', 'cancel_queued', 'cancel_scheduled', 'edit_queued', 'pause_scheduled', 'memory_update', 'memory_approve', 'memory_delete', 'dismiss_question', 'task_remove'].includes(tool.name), idempotentHint: readOnly, openWorldHint: ['send_chat_message', 'send_message', 'message_self', 'schedule_task', 'answer_question'].includes(tool.name) };
 
 }
 
@@ -941,6 +976,52 @@ async function callStateTool(api, name, args) {
   } catch (err) { throw Object.assign(new Error(stateErrorText(err) || err.message), err); }
 }
 
+
+// ---- task tool rendering and calls ----
+const taskLine = (t) => `[${String(t.status).replace('_', ' ')}${t.needsOwner ? ': needs you' : ''}] ${t.title}`
+  + (t.assignee ? ` · ${t.assignee}` : '') + (t.blockedReason ? ` · blocked: ${t.blockedReason}` : '') + (t.evidence ? ` · evidence: ${t.evidence}` : '') + ` · id ${t.id} rev ${t.revision}`;
+const taskCountsText = (c) => c ? `${c.open ?? 0} open, ${c.in_progress ?? 0} in progress, ${c.blocked ?? 0} blocked, ${c.done ?? 0} done, ${c.dropped ?? 0} dropped` : '';
+const taskErrorText = (err) => {
+  const b = err?.body;
+  if (!b || typeof b.error !== 'string') return null;
+  return `${b.error}: ${b.message || err.message}` + (b.task ? '\nCurrent task: ' + taskLine(b.task) : '');
+};
+async function callTaskTool(api, name, args) {
+  const delegate = !SELF.sessionId && process.env.X056_DELEGATE_ID && String(process.env.X056_DELEGATE_OF || '').indexOf('/') > 0
+    ? { delegate: { of: process.env.X056_DELEGATE_OF, id: process.env.X056_DELEGATE_ID }, from: process.env.X056_RELAY_FROM || undefined } : null;
+  const own = SELF.projectId && SELF.sessionId
+    ? { projectId: SELF.projectId, sessionId: SELF.sessionId }
+    : delegate ? { projectId: String(delegate.delegate.of).split('/')[0], sessionId: String(delegate.delegate.of).slice(String(delegate.delegate.of).indexOf('/') + 1) } : null;
+  const caller = SELF.projectId && SELF.sessionId ? { callerProjectId: SELF.projectId, callerSessionId: SELF.sessionId } : delegate ?? {};
+  if (name === 'task_list') {
+    if ((args.project_id || args.session_id) && !(args.project_id && args.session_id)) throw new Error('give project_id and session_id together');
+    const target = args.project_id ? { projectId: args.project_id, sessionId: args.session_id } : own;
+    if (!target) throw new Error('give project_id and session_id (this client has no conversation of its own)');
+    const r = await api('/api/tasks?' + new URLSearchParams(target));
+    const tasks = Array.isArray(r.tasks) ? r.tasks : [];
+    return result((tasks.length ? tasks.map(taskLine).join('\n') : 'no tasks') + (r.counts ? `\n(${taskCountsText(r.counts)})` : ''), { tasks, counts: r.counts ?? {}, ...(r.updatedAt ? { updatedAt: r.updatedAt } : {}) });
+  }
+  if (!own) throw new Error(`${name} needs a conversation identity (this client has none); it can only task_list`);
+  const post = async (path, body) => {
+    try { return await api(path, { method: 'POST', body: JSON.stringify({ ...own, ...body, ...caller }) }); }
+    catch (err) { throw Object.assign(new Error(taskErrorText(err) || err.message), err); }
+  };
+  if (name === 'task_add') {
+    if ((args.project_id || args.session_id) && !(args.project_id && args.session_id)) throw new Error('give project_id and session_id together');
+    const r = await post('/api/tasks/add', { ...(args.project_id ? { projectId: args.project_id, sessionId: args.session_id } : {}), title: args.title, ...(args.details !== undefined ? { details: args.details } : {}), ...(args.status ? { status: args.status } : {}), ...(args.assignee !== undefined ? { assignee: args.assignee } : {}) });
+    return result(`Added: ${taskLine(r.task)}`, { task: r.task });
+  }
+  if (name === 'task_update') {
+    const body = { id: args.id };
+    for (const [k, v] of [['status', args.status], ['title', args.title], ['details', args.details], ['assignee', args.assignee], ['blockedReason', args.blocked_reason], ['needsOwner', args.needs_owner], ['evidence', args.evidence], ['revision', args.revision]])
+      if (v !== undefined) body[k] = v;
+    const r = await post('/api/tasks/update', body);
+    return result(`Updated: ${taskLine(r.task)}${r.task.needsOwner ? '\nThe owner sees "Needs you" on this conversation.' : ''}`, { task: r.task });
+  }
+  const r = await post('/api/tasks/remove', { id: args.id, ...(args.reason !== undefined ? { reason: args.reason } : {}) });
+  return result(`Removed task ${args.id}.`, { ok: r.ok === true });
+}
+
 /** Compatibility entry point for callers that only need the legacy text. */
 export async function callTool(api, name, args) {
   return (await callToolResult(api, name, args)).content[0].text;
@@ -965,6 +1046,7 @@ export async function callToolResult(api, name, args) {
   if (PROJECT_FILE_TOOLS.some(tool => tool.name === name)) return callProjectFileTool(api, name, args, SELF);
 
   if (STATE_TOOLS.some((t) => t[0] === name)) return callStateTool(api, name, args);
+  if (TASK_TOOLS.some((t) => t[0] === name)) return callTaskTool(api, name, args);
   if(MEMORY_TOOLS.some(t=>t[0]===name)){
     const pid=args.projectId||SELF.projectId,sid=args.sessionId||(pid===SELF.projectId?SELF.sessionId:'');
     let path,body;

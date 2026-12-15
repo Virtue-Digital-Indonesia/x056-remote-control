@@ -164,6 +164,11 @@ schemas.state_get = object({ entity: stateEntity });
 schemas.state_list = object({ rows: array({ type: 'object' }) });
 schemas.state_set = object({ entity: stateEntity, conflicts: array({ type: 'object' }) });
 schemas.state_history = object({ revisions: array({ type: 'object' }) });
+const taskObj = { type: 'object' };
+schemas.task_list = object({ tasks: array(taskObj), counts: { type: 'object' }, updatedAt: str }, ['tasks', 'counts']);
+schemas.task_add = object({ task: taskObj });
+schemas.task_update = object({ task: taskObj });
+schemas.task_remove = object({ ok: bool });
 schemas.state_pin = object({ scopeKey: str, pins: array({ type: 'object' }), limit: integer });
 
 const definitions = { entry, sourceRef, source, relationship };

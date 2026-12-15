@@ -54,6 +54,9 @@ export class ConversationJournal {
       // An agent edited, dismissed or answered a question card: one line,
       // live and on reload, the same way as session_reset.
       row = { role: 'notice', messageId: 'question-action:' + String(data.actionId), text: data.text, ts };
+    } else if (kind === 'task_notice' && typeof data.text === 'string' && typeof data.messageId === 'string' && data.messageId.startsWith('task:')) {
+      // A task started, finished or got blocked: one quiet line (messageId task:<id>:<action>:<ms>).
+      row = { role: 'notice', messageId: data.messageId, text: data.text, ts };
     } else if (kind === 'session_done' && data.status === 'stopped') {
       row = { role: 'notice', messageId: data.requestId ? 'stopped:' + data.requestId : undefined, text: String(data.reason || 'Turn stopped.'), ts };
     } else return;

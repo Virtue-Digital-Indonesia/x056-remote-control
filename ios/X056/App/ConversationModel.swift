@@ -173,6 +173,8 @@ final class ConversationModel {
 
     @ObservationIgnored private var cursor: Int?
     @ObservationIgnored let app: AppModel
+    /// This conversation's task list (strip above the composer + sheet).
+    let taskList: TaskListStore
 
     /// Start a Live Activity when this phone sends. Off for the Bot: its
     /// answers take seconds, and the Lock Screen is for long work.
@@ -182,6 +184,7 @@ final class ConversationModel {
         self.projectId = projectId
         self.sessionId = sessionId
         self.app = app
+        self.taskList = TaskListStore(projectId: projectId, app: app)
     }
 
     var project: Project? { app.project(projectId) }
@@ -552,6 +555,11 @@ final class ConversationModel {
             if let m = d["message"]?.string, !repeatsTail(.error, m) { rows.append(ChatRow(role: .error, text: m)) }
         case "supervisor":
             banner = Self.supervisorLine(d) ?? banner
+        case "tasks_changed":
+            // Subscribers only; the list is small, so read it whole.
+            let list = taskList
+            let sid = sessionId
+            Task { await list.refresh(sessionId: sid) }
         default:
             break
         }

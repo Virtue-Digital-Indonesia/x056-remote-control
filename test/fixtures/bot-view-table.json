@@ -663,6 +663,54 @@
     "show",
     "show"
    ]
+  },
+  {
+   "name": "a task line (task:<id>:<action>:<ms>) shows inside a hidden agent turn, in an owner turn and before any user row",
+   "rows": [
+    {
+     "role": "notice",
+     "messageId": "task:ab12cd34:started:1765800000000",
+     "text": "Task started: Rebuild the address form"
+    },
+    {
+     "role": "user",
+     "text": "u:conversation",
+     "sender": {
+      "kind": "conversation"
+     }
+    },
+    {
+     "role": "notice",
+     "messageId": "task:ab12cd34:done:1765800100000",
+     "text": "Task done: Rebuild the address form \u00b7 tests pass"
+    },
+    {
+     "role": "assistant",
+     "text": "r"
+    },
+    {
+     "role": "user",
+     "text": "u:owner"
+    },
+    {
+     "role": "notice",
+     "messageId": "task:cd34ef56:blocked:1765800200000",
+     "text": "Task blocked: Switch sandbox key \u00b7 needs you"
+    },
+    {
+     "role": "assistant",
+     "text": "r2"
+    }
+   ],
+   "expected": [
+    "show",
+    "hide",
+    "show",
+    "hide",
+    "show",
+    "show",
+    "show"
+   ]
   }
  ]
 }

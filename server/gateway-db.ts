@@ -123,6 +123,21 @@ const MIGRATIONS: Migration[] = [
     const cols = db.prepare('PRAGMA table_info(state_producer_keys)').all().map((r) => String(r.name));
     if (!cols.includes('last_used_at')) db.exec('ALTER TABLE state_producer_keys ADD COLUMN last_used_at TEXT');
   },
+  // Per-conversation task list (server/tasks.ts, docs/task-list-contract.md).
+  (db) => db.exec(`
+    CREATE TABLE IF NOT EXISTS conversation_tasks(
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL, session_id TEXT NOT NULL, title TEXT NOT NULL, details TEXT,
+      status TEXT NOT NULL, assignee TEXT, blocked_reason TEXT, needs_owner INTEGER NOT NULL DEFAULT 0, evidence TEXT,
+      added_by_kind TEXT, added_by_label TEXT, position REAL NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL, started_at TEXT, done_at TEXT, revision INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE INDEX IF NOT EXISTS conversation_tasks_conv ON conversation_tasks(project_id, session_id);
+    CREATE TABLE IF NOT EXISTS conversation_task_events(
+      seq INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, project_id TEXT NOT NULL, session_id TEXT NOT NULL,
+      at TEXT NOT NULL, action TEXT NOT NULL, actor TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX IF NOT EXISTS conversation_task_events_conv ON conversation_task_events(project_id, session_id);
+  `),
 ];
 
 type Row = Record<string, unknown>;

@@ -529,3 +529,35 @@ private func event(_ kind: String, _ data: String, seq: Int = 1) -> GatewayEvent
         #expect(part < full, "an edit costs less than the whole text")
     }
 }
+
+@Suite struct TaskListDecodingTests {
+    @Test func decodesATaskWithNulls() throws {
+        let json = #"""
+        {"id":"ab12cd34","title":"Rebuild the address form","details":null,"status":"in_progress",
+         "assignee":"worker · Sonnet","blockedReason":null,"needsOwner":false,"evidence":null,
+         "addedBy":{"kind":"agent","label":"the agent"},"position":3,
+         "createdAt":"2026-12-15T07:00:00.000Z","updatedAt":"2026-12-15T07:05:00.000Z",
+         "startedAt":"2026-12-15T07:01:00.000Z","doneAt":null,"revision":2}
+        """#
+        let t = try JSONDecoder().decode(ConvTask.self, from: Data(json.utf8))
+        #expect(t.id == "ab12cd34")
+        #expect(t.isInProgress)
+        #expect(t.addedBy?.label == "the agent")
+        #expect(t.revision == 2)
+        #expect(t.doneAt == nil)
+        #expect(t.metaLine.contains("worker · Sonnet"))
+    }
+
+    @Test func decodesTheListReplyAndToleratesMissingFields() throws {
+        let json = #"""
+        {"tasks":[{"id":"a1"},{"id":"b2","status":"blocked","needsOwner":true,"blockedReason":"key"}],
+         "counts":{"open":1,"in_progress":0,"blocked":1,"done":4,"dropped":0},"updatedAt":"2026-12-15T07:05:00Z"}
+        """#
+        let r = try JSONDecoder().decode(TaskListReply.self, from: Data(json.utf8))
+        #expect(r.tasks?.count == 2)
+        #expect(r.tasks?[0].state == "open")
+        #expect(r.tasks?[1].isBlocked == true)
+        #expect(r.counts?.inProgress == 0)
+        #expect(r.counts?.done == 4)
+    }
+}

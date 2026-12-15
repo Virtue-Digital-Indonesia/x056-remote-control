@@ -15,6 +15,7 @@ struct ConversationView: View {
     @State private var toEnd = 0
     @State private var showTree = false
     @State private var showAutopilot = false
+    @State private var showTasks = false
     @State private var showTranscript = false
 
     init(projectId: String, sessionId: String?, draftID: UUID? = nil) {
@@ -33,7 +34,7 @@ struct ConversationView: View {
         // threshold is crossed.
         ChatScroll(model: model, following: $following, awayFromEnd: $awayFromEnd, folded: $composerFolded, toEnd: toEnd)
             .safeAreaBar(edge: .bottom) {
-                ComposerArea(model: model, folded: $composerFolded, jumpToLatest: { toEnd += 1 }) { showAutopilot = true }
+                ComposerArea(model: model, folded: $composerFolded, jumpToLatest: { toEnd += 1 }, openTasks: { showTasks = true }) { showAutopilot = true }
             }
             // A conversation gets the whole screen: no tab bar (on iPhone Duo,
             // no tabs or Search in the rail), only its own toolbar.
@@ -50,6 +51,9 @@ struct ConversationView: View {
                         Menu("More", systemImage: "ellipsis") {
                             if model.isBot || model.showSystemHistory || model.hiddenCount > 0 { SystemHistoryToggle(model: model) }
                             Button(app.autopilot[sid] == nil ? "Autopilot…" : "Autopilot", systemImage: "repeat") { showAutopilot = true }
+                            if !model.taskList.unsupported {
+                                Button("Tasks", systemImage: "checklist") { showTasks = true }
+                            }
                             Button("Transcript", systemImage: "terminal") { showTranscript = true }
                             if LiveTurns.shared.isFollowing(sid) {
                                 Button("Stop following on Lock Screen", systemImage: "iphone.slash") {
@@ -71,13 +75,17 @@ struct ConversationView: View {
                 if let sid = model.sessionId { AgentTreeView(projectId: model.projectId, sessionId: sid) }
             }
             .sheet(isPresented: $showAutopilot) {
-                if let sid = model.sessionId { AutopilotSheet(projectId: model.projectId, sessionId: sid) }
+                if let sid = model.sessionId { AutopilotSheet(projectId: model.projectId, sessionId: sid, taskList: model.taskList) }
+            }
+            .sheet(isPresented: $showTasks) {
+                if let sid = model.sessionId { TaskListSheet(store: model.taskList, sessionId: sid) }
             }
             .fullScreenCover(isPresented: $showTranscript) {
                 if let sid = model.sessionId { TranscriptView(projectId: model.projectId, sessionId: sid, title: model.conversation?.title ?? "Transcript") }
             }
             .environment(\.openTranscript, model.sessionId.map { OpenTranscriptAction(sessionId: $0) { showTranscript = true } })
             .task { await model.load() }
+            .task { await model.taskList.refresh(sessionId: model.sessionId) }
             .onAppear {
                 app.attach(model)
                 app.setVisible(projectId: model.projectId, sessionId: model.sessionId)

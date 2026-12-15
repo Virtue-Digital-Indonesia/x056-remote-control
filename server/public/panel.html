@@ -243,6 +243,97 @@
   .mcpbar .mcpacts .deny:hover { border-color: var(--err); color: var(--err); }
   .mcpbar .mcpacts .approve { background: var(--accent); border: 1px solid var(--accent); color: var(--on-accent); }
   .mcpbar .mcpacts button:disabled { opacity: .5; cursor: default; }
+  /* Tasks: a one-line bar (never changes height) and a popover anchored to its top edge, out of flow. */
+  #tasksBar { position: relative; max-width: 780px; margin: 0 auto 8px; height: 46px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); display: flex; flex-direction: column; }
+  #tasksBar[hidden] { display: none; }
+  .tkb-head { flex: none; height: 34px; display: flex; align-items: center; gap: 8px; width: 100%; padding: 0 12px 0 14px; border: 0; border-radius: 12px 12px 0 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+  .tkb-head > .ic { color: var(--accent); flex: none; }
+  .tkb-head strong { font-weight: 600; flex: none; }
+  .tkb-sum { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tkb-sum .warn { color: var(--amber); font-weight: 600; }
+  .tkb-sum .now { color: var(--faint); }
+  .tkb-sum .now b { font-weight: 500; color: var(--muted); }
+  .tkb-chev { color: var(--faint); transition: transform .15s; }
+  #tasksBar.open .tkb-chev { transform: rotate(180deg); }
+  .tkb-prog { flex: none; height: 10px; padding: 0 14px; }
+  .tprog { display: flex; height: 3px; border-radius: 2px; overflow: hidden; background: var(--border); gap: 2px; }
+  .tprog i { display: block; height: 100%; min-width: 0; }
+  .tprog .d { background: var(--ok); } .tprog .p { background: var(--bgwork); } .tprog .b { background: var(--amber); } .tprog .o { background: transparent; }
+  .ap-until { display: flex; align-items: flex-start; gap: 10px; margin: 12px 0 4px; cursor: pointer; font-size: 13px; }
+  .ap-until input { margin-top: 3px; flex: none; }
+  .ap-until input:disabled + .ap-until-text { opacity: .6; }
+  .ap-until-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .ap-until-text small { color: var(--muted); font-size: 12px; }
+  .tk-pop { position: absolute; left: -1px; right: -1px; bottom: 100%; margin-bottom: 6px; z-index: 40; display: flex; flex-direction: column; max-height: min(60vh, 520px); border: 1px solid var(--border-strong); border-radius: 12px; background: var(--bg); box-shadow: var(--pop-shadow, 0 12px 40px #0003); overflow: hidden; }
+  .tk-pop[hidden] { display: none; }
+  .tk-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; }
+  .tm { position: relative; width: 18px; height: 18px; flex: none; border-radius: 50%; display: grid; place-items: center; }
+  .tm .ic { width: 12px; height: 12px; stroke-width: 3; }
+  .tm-open { border: 1.6px solid var(--border-strong); }
+  .tm-prog { border: 1.8px solid var(--bgwork); }
+  .tm-prog::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--bgwork); }
+  .tm-prog::before { content: ""; position: absolute; inset: -1.8px; border-radius: 50%; box-shadow: 0 0 0 0 color-mix(in srgb, var(--bgwork) 45%, transparent); animation: tmpulse 1.6s ease-out infinite; }
+  @keyframes tmpulse { to { box-shadow: 0 0 0 6px transparent; } }
+  .tm-done { background: var(--ok); color: var(--bg); }
+  .tm-blocked { background: var(--amber-bg, #fbecd0); border: 1.6px solid var(--amber); color: var(--amber); font-size: 11px; font-weight: 800; line-height: 1; }
+  @media (prefers-reduced-motion: reduce) { .tm-prog::before { animation: none; } }
+  .tk-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: start; gap: 2px 12px; padding: 10px 10px 10px 14px; border-top: 1px solid var(--border); }
+  .tk-row:first-child { border-top: 0; }
+  .tk-row > .tm { margin-top: 2px; }
+  .tk-main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .tk-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13.5px; line-height: 20px; min-width: 0; }
+  .tk-top strong { font-weight: 600; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .tk-row.done .tk-top strong { font-weight: 500; color: var(--muted); }
+  .tk-sub { font-size: 12px; color: var(--faint); line-height: 17px; }
+  .tk-sub b { font-weight: 500; color: var(--muted); }
+  .tk-why { font-size: 12px; color: var(--amber); line-height: 17px; overflow-wrap: anywhere; }
+  .tk-ev { display: flex; align-items: flex-start; gap: 6px; margin-top: 3px; padding: 6px 9px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); font-size: 12px; color: var(--muted); line-height: 17px; overflow-wrap: anywhere; }
+  .tk-ev .ic { width: 13px; height: 13px; color: var(--ok); margin-top: 2px; stroke-width: 2.6; flex: none; }
+  .tk-gate { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .tk-gate.needs { color: var(--amber); background: var(--amber-bg, #fbecd0); }
+  .tk-gate.prog { color: var(--bgwork); background: color-mix(in srgb, var(--bgwork) 12%, transparent); }
+  .tk-acts { display: flex; gap: 2px; align-items: center; }
+  .tk-acts .mini { width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
+  .tk-acts .mini:hover, .tk-acts .mini[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
+  .tk-edit { display: flex; gap: 6px; align-items: center; }
+  .tk-edit input { flex: 1; min-width: 0; height: 30px; padding: 0 9px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px; }
+  .tk-btn { height: 28px; padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+  .tk-btn:hover { border-color: var(--faint); }
+  .tk-fold { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 14px; border: 0; border-top: 1px solid var(--border); background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+  .tk-fold:hover { color: var(--text); }
+  .tk-fold .tm { transform: scale(.8); }
+  .tk-fold .chev { width: 14px; height: 14px; margin-left: auto; transition: transform .15s; }
+  .tk-fold[aria-expanded="true"] .chev { transform: rotate(180deg); }
+  .tk-err { flex: none; padding: 7px 14px; border-top: 1px solid var(--border); background: var(--err-bg, #fbe0e0); color: var(--err); font-size: 12px; }
+  .tk-err[hidden] { display: none; }
+  .tk-add { flex: none; display: flex; align-items: center; gap: 8px; margin: 0; padding: 9px 10px 10px 14px; border-top: 1px solid var(--border); background: var(--bg); }
+  .tk-add .plus { width: 18px; height: 18px; display: grid; place-items: center; color: var(--faint); flex: none; }
+  .tk-add input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px; }
+  .tk-add input::placeholder { color: var(--faint); }
+  .tk-send { height: 32px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--accent); color: var(--on-accent); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; flex: none; }
+  .tk-send:disabled { opacity: .5; cursor: default; }
+  .tk-menu { position: fixed; z-index: 60; width: 190px; padding: 5px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); box-shadow: var(--pop-shadow, 0 12px 40px #0003); }
+  .tk-menu[hidden] { display: none; }
+  .tk-menu button { display: flex; align-items: center; gap: 9px; width: 100%; border: 0; background: none; border-radius: 6px; text-align: left; font: inherit; font-size: 12.5px; padding: 8px 10px; cursor: pointer; color: var(--text); }
+  .tk-menu button:hover, .tk-menu button:focus-visible { background: var(--surface-2); outline: none; }
+  .tk-menu .ic { width: 15px; height: 15px; color: var(--muted); }
+  .tk-menu .danger, .tk-menu .danger .ic { color: var(--err); }
+  .tkb-head:focus-visible, .tk-fold:focus-visible, .tk-acts .mini:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+  /* A task line in the chat (journal notice task:<id>:<action>:<ms>). */
+  .notice.task-line { justify-content: flex-start; gap: 8px; margin: 10px 0; }
+  .notice.task-line::before, .notice.task-line::after { display: none; }
+  .notice.task-line .tm { transform: scale(.85); }
+  .notice.task-line > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+  @media (max-width: 650px) {
+    .tkb-sum .now { display: none; }
+    .tkb-head { padding: 0 10px 0 12px; }
+    .tkb-prog { padding: 0 12px; }
+    .tk-pop { max-height: 70vh; }
+    .tk-row { padding: 10px 6px 10px 12px; gap: 2px 10px; }
+    .tk-add { padding: 9px 8px 10px 12px; }
+    .tk-add input, .tk-edit input { font-size: 16px; height: 36px; }
+    .tk-send { height: 36px; }
+  }
   /* Delegates: an orchestrator's hidden workers, one compact bar. */
   #delegatesBar { max-width: 780px; margin: 0 auto 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); overflow: hidden; }
   #delegatesBar[hidden] { display: none; }
@@ -2018,6 +2109,8 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
   <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-tasks" viewBox="0 0 24 24"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></symbol>
+  <symbol id="i-up2" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
   <symbol id="i-archive" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></symbol>
   <symbol id="i-controls" viewBox="0 0 24 24"><path d="M21 4h-7"/><path d="M10 4H3"/><path d="M21 12h-9"/><path d="M8 12H3"/><path d="M21 20h-5"/><path d="M12 20H3"/><path d="M14 2v4"/><path d="M8 10v4"/><path d="M16 18v4"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
@@ -2102,6 +2195,17 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     <div id="autopilotBar"></div>
     <div id="otherRuns"></div>
     <div id="delegatesBar" hidden></div>
+    <!-- Tasks: ONE fixed-height line; the list is a popover over the chat (out of flow), never in the layout. -->
+    <div id="tasksBar" hidden>
+      <button type="button" class="tkb-head" id="tasksHead" aria-expanded="false" aria-controls="tasksPop" aria-haspopup="dialog"><svg class="ic sm"><use href="#i-tasks"/></svg><strong>Tasks</strong><span class="tkb-sum" id="tasksSum"></span><svg class="ic sm tkb-chev"><use href="#i-chevron"/></svg></button>
+      <div class="tkb-prog" aria-hidden="true"><div class="tprog" id="tasksProg"><i class="d"></i><i class="p"></i><i class="b"></i><i class="o"></i></div></div>
+      <div class="tk-pop" id="tasksPop" role="dialog" aria-label="Tasks" hidden>
+        <div class="tk-list" id="tasksList"></div>
+        <div class="tk-err" id="tasksErr" role="alert" hidden></div>
+        <form class="tk-add" id="tasksAddForm"><span class="plus"><svg class="ic sm"><use href="#i-plus"/></svg></span><input id="tasksAdd" type="text" maxlength="200" autocomplete="off" placeholder="Add a task for this conversation" aria-label="New task" /><button type="submit" class="tk-send" id="tasksAddBtn">Add</button></form>
+      </div>
+      <div class="tk-menu" id="tasksMenu" role="menu" hidden></div>
+    </div>
     <div id="queueBar"></div>
     <!-- New conversation in a git project: opt in to its own worktree. -->
     <div id="wtOptRow" class="wt-opt-row" hidden><label for="wtCheck"><input type="checkbox" id="wtCheck" /> <span>Isolated git worktree</span></label><small>Own branch, so parallel chats on this repo cannot collide</small></div>
@@ -2125,6 +2229,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
             <button type="button" class="helper-item" role="menuitem" id="attachBtn"><svg class="ic sm"><use href="#i-paperclip"/></svg><span class="hi-text"><span class="hi-title">Attach files</span><span class="hi-desc">Any type. Drag, drop or paste works too.</span></span></button>
             <button type="button" class="helper-item" role="menuitem" id="tplBtn" title="insert a saved prompt template (Alt+T)"><svg class="ic sm"><use href="#i-snippet"/></svg><span class="hi-text"><span class="hi-title">Insert template</span><span class="hi-desc">A saved prompt, at the caret.</span></span><kbd class="qp-kbd" id="tplKbd">Alt+T</kbd></button>
             <button type="button" class="helper-item" role="menuitem" id="composerFormatItem" aria-haspopup="dialog" aria-controls="composerFormatMenu"><svg class="ic sm"><use href="#i-snippet"/></svg><span class="hi-text"><span class="hi-title">Formatting shortcuts</span><span class="hi-desc">Bold, code, quote, lists and more.</span></span></button>
+            <button type="button" class="helper-item" role="menuitem" id="composerTaskItem" hidden><svg class="ic sm"><use href="#i-tasks"/></svg><span class="hi-text"><span class="hi-title">Add a task</span><span class="hi-desc">Put it on this conversation's task list.</span></span></button>
             <button type="button" class="helper-item" role="menuitem" id="composerRefItem" hidden><svg class="ic sm"><use href="#i-link"/></svg><span class="hi-text"><span class="hi-title">Reference a conversation</span><span class="hi-desc">Give this chat another conversation to read.</span></span></button>
           </div>
           <!-- Read-only cheat sheet, built from ComposerFormat.SHORTCUTS. -->
@@ -2533,7 +2638,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
   // Now that AUTO_MODEL/autoModelLabel exist, name what Claude's Auto resolves to.
   CLAUDE_MODEL_OPTS.forEach(function (o) { if (!o.value) o.label = autoModelLabel('claude'); });
   var EFFORT_LABELS = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max', ultra: 'Ultra', persistent: 'Persistent' };
-  var EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent', 'ultracode'];
+  var EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'ultracode', 'persistent'];
   function setEffortOptions(opts, value) {
     effortEl.textContent = '';
     opts.forEach(function (o) { var e = document.createElement('option'); e.value = o.value; e.textContent = o.label; effortEl.appendChild(e); });
@@ -3265,6 +3370,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
   }
   function syncDecider(pid) {
     syncDelegates();
+    syncTasks();
     var btn = $('helperBtn'); if (!btn) return;
     var h = helperFor(pid), on = h.helpers, codex = currentProvider() === 'codex';
     var eff = h.router, byDefault = !!eff && !on.router;
@@ -3331,6 +3437,225 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
       .catch(function (e) { addSys(e.message, 'banner'); })
       .then(function () { menu.removeAttribute('aria-busy'); syncDecider(pid); if (menu.hidden) btn.focus(); });
   }
+  // ---- tasks: the conversation's task list. One fixed-height bar; the list is a popover over the chat ----
+  var taskState = { key: '', pid: '', sid: '', tasks: [], open: false, showDone: false, edit: '', editValue: '', menuId: '', seq: 0, error: '' };
+  function taskKey() { return !pendingNew && currentProjectId && lastSessionId ? currentProjectId + '::' + lastSessionId : ''; }
+  function tkEl(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function tkIcon(name, cls) { return icon(name, cls || ''); }
+  function syncTasks() {
+    var key = taskKey(); if (key === taskState.key) return;
+    var bar = $('tasksBar'), hadFocus = !!(bar && taskState.open && bar.contains(document.activeElement));
+    taskMenu(false);
+    taskState = { key: key, pid: key ? currentProjectId : '', sid: key ? lastSessionId : '', tasks: [], open: false, showDone: false, edit: '', editValue: '', menuId: '', seq: taskState.seq + 1, error: '' };
+    renderTasks();
+    if (hadFocus && bar && !bar.hidden) $('tasksHead').focus();
+    if (key) loadTasks();
+  }
+  function loadTasks() {
+    var key = taskState.key; if (!key) return Promise.resolve();
+    var seq = ++taskState.seq;
+    return api('/api/tasks?projectId=' + encodeURIComponent(taskState.pid) + '&sessionId=' + encodeURIComponent(taskState.sid))
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) { if (!j || taskState.key !== key || seq !== taskState.seq) return; taskState.tasks = j.tasks || []; renderTasks(); })
+      .catch(function () {});
+  }
+  function onTasksChanged(data) {
+    if (!taskState.key || data.projectId !== taskState.pid || data.sessionId !== taskState.sid) return;
+    loadTasks();
+  }
+  function taskOpenCount() { return taskState.tasks.filter(function (t) { return t.status === 'open' || t.status === 'in_progress'; }).length; }
+  function taskBuckets() {
+    var t = taskState.tasks, pos = function (a, b) { return (a.position || 0) - (b.position || 0); };
+    var by = function (s) { return t.filter(function (x) { return x.status === s; }).sort(pos); };
+    return {
+      prog: by('in_progress'), blocked: by('blocked'), open: by('open'),
+      done: t.filter(function (x) { return x.status === 'done'; }).sort(function (a, b) { return String(b.doneAt || b.updatedAt || '').localeCompare(String(a.doneAt || a.updatedAt || '')); })
+    };
+  }
+  function tkAgo(iso) {
+    var t = Date.parse(iso); if (isNaN(t)) return '';
+    var m = Math.round(Math.max(0, Date.now() - t) / 60000);
+    if (m < 1) return 'just now'; if (m < 60) return m + ' min ago';
+    var h = Math.floor(m / 60); if (h < 48) return h + ' h ago';
+    return Math.floor(h / 24) + ' d ago';
+  }
+  function tkClock(iso) { var d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }); }
+  function tkMark(status) {
+    var m = tkEl('span', 'tm tm-' + (status === 'in_progress' ? 'prog' : status === 'blocked' ? 'blocked' : status === 'done' ? 'done' : 'open'));
+    m.setAttribute('role', 'img'); m.setAttribute('aria-label', status === 'in_progress' ? 'In progress' : status === 'blocked' ? 'Blocked' : status === 'done' ? 'Done' : 'Open');
+    if (status === 'blocked') m.textContent = '!'; else if (status === 'done') m.appendChild(tkIcon('check'));
+    return m;
+  }
+  function renderTasks() {
+    var bar = $('tasksBar'); if (!bar) return;
+    var b = taskBuckets(), nOpen = b.open.length + b.prog.length, nDone = b.done.length, nBlocked = b.blocked.length, total = nOpen + nDone + nBlocked;
+    bar.hidden = !taskState.key || !(total || taskState.open);
+    bar.classList.toggle('open', taskState.open);
+    $('tasksHead').setAttribute('aria-expanded', taskState.open ? 'true' : 'false');
+    var sum = $('tasksSum'); sum.textContent = '';
+    sum.appendChild(document.createTextNode(nOpen + ' open · ' + nDone + ' done'));
+    if (nBlocked) { sum.appendChild(document.createTextNode(' · ')); sum.appendChild(tkEl('span', 'warn', nBlocked + ' blocked')); }
+    if (b.prog.length) { var now = tkEl('span', 'now'); now.appendChild(document.createTextNode(' · now: ')); now.appendChild(tkEl('b', '', b.prog[0].title)); sum.appendChild(now); }
+    var segs = $('tasksProg').children, vals = [nDone, b.prog.length, nBlocked, nOpen - b.prog.length];
+    for (var i = 0; i < 4; i++) segs[i].style.flex = String(vals[i]);
+    $('tasksPop').hidden = !taskState.open;
+    if (taskState.open) renderTaskList(b);
+    if (typeof renderAutopilot === 'function') renderAutopilot();
+  }
+  function renderTaskList(b) {
+    var list = $('tasksList'), keepTop = list.scrollTop;
+    list.textContent = '';
+    var rows = b.prog.concat(b.blocked, b.open);
+    rows.forEach(function (t) { list.appendChild(taskRow(t)); });
+    if (b.done.length) {
+      var fold = tkEl('button', 'tk-fold'); fold.type = 'button'; fold.setAttribute('aria-expanded', taskState.showDone ? 'true' : 'false');
+      fold.appendChild(tkMark('done')); fold.appendChild(tkEl('span', '', b.done.length + ' done')); fold.appendChild(tkIcon('chevron', 'chev'));
+      fold.addEventListener('click', function () { taskState.showDone = !taskState.showDone; renderTasks(); var f = document.querySelector('#tasksList .tk-fold'); if (f) f.focus(); });
+      list.appendChild(fold);
+      if (taskState.showDone) b.done.forEach(function (t) { list.appendChild(taskRow(t)); });
+    }
+    list.scrollTop = keepTop;
+    var err = $('tasksErr'); err.hidden = !taskState.error; err.textContent = taskState.error || '';
+  }
+  function taskRow(t) {
+    var cls = t.status === 'in_progress' ? 'prog' : t.status;
+    var row = tkEl('div', 'tk-row ' + cls); row.dataset.id = t.id;
+    row.appendChild(tkMark(t.status));
+    var main = tkEl('div', 'tk-main'); row.appendChild(main);
+    if (taskState.edit === t.id) {
+      var f = tkEl('form', 'tk-edit'), inp = tkEl('input'); inp.type = 'text'; inp.maxLength = 200; inp.value = taskState.editValue; inp.setAttribute('aria-label', 'Task title');
+      inp.addEventListener('input', function () { taskState.editValue = inp.value; });
+      inp.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); taskState.edit = ''; renderTasks(); focusTaskActions(t.id); } });
+      var save = tkEl('button', 'tk-btn', 'Save'); save.type = 'submit';
+      f.appendChild(inp); f.appendChild(save);
+      f.addEventListener('submit', function (e) { e.preventDefault(); var v = inp.value.trim(); taskState.edit = ''; if (v && v !== t.title) updateTask(t.id, { title: v }); else renderTasks(); focusTaskActions(t.id); });
+      main.appendChild(f);
+      setTimeout(function () { inp.focus(); inp.select(); }, 0);
+      return row;
+    }
+    var top = tkEl('div', 'tk-top'); top.appendChild(tkEl('strong', '', t.title));
+    if (t.status === 'in_progress') top.appendChild(tkEl('span', 'tk-gate prog', 'In progress'));
+    if (t.status === 'blocked' && t.needsOwner) top.appendChild(tkEl('span', 'tk-gate needs', 'Needs you'));
+    main.appendChild(top);
+    if (t.status === 'blocked' && t.blockedReason) main.appendChild(tkEl('div', 'tk-why', 'Blocked: ' + t.blockedReason));
+    var sub = tkEl('div', 'tk-sub'), parts = [];
+    if (t.assignee) { var a = tkEl('b', '', t.assignee); sub.appendChild(a); parts.push(null); }
+    var bits = [];
+    if (t.status === 'in_progress' && t.startedAt) bits.push('started ' + tkClock(t.startedAt));
+    if (t.status === 'done' && t.doneAt) bits.push('done ' + tkClock(t.doneAt));
+    if (t.addedBy && t.addedBy.label) bits.push('added by ' + t.addedBy.label);
+    var ago = tkAgo(t.status === 'done' && t.doneAt ? t.doneAt : t.createdAt); if (ago) bits.push(ago);
+    sub.appendChild(document.createTextNode((t.assignee && bits.length ? ' · ' : '') + bits.join(' · ')));
+    if (t.assignee || bits.length) main.appendChild(sub);
+    if (t.status === 'done' && t.evidence) { var ev = tkEl('div', 'tk-ev'); ev.appendChild(tkIcon('check')); ev.appendChild(tkEl('span', '', t.evidence)); main.appendChild(ev); }
+    var acts = tkEl('div', 'tk-acts'), more = tkEl('button', 'mini'); more.type = 'button';
+    more.setAttribute('aria-haspopup', 'menu'); more.setAttribute('aria-expanded', taskState.menuId === t.id ? 'true' : 'false');
+    more.setAttribute('aria-label', 'Task actions: ' + t.title); more.title = 'Edit, mark done, move or remove'; more.appendChild(tkIcon('more'));
+    more.addEventListener('click', function (e) { e.stopPropagation(); taskMenu(taskState.menuId !== t.id, t, more); });
+    acts.appendChild(more); row.appendChild(acts);
+    return row;
+  }
+  function focusTaskActions(id) { var b = document.querySelector('#tasksList .tk-row[data-id="' + id + '"] .mini'); if (b) b.focus(); }
+  function findTask(id) { return taskState.tasks.filter(function (t) { return t.id === id; })[0]; }
+  function mergeTask(t) {
+    if (!t || !t.id) return;
+    var i = taskState.tasks.findIndex(function (x) { return x.id === t.id; });
+    if (i >= 0) taskState.tasks[i] = t; else taskState.tasks.push(t);
+  }
+  function taskPost(path, body) {
+    var key = taskState.key;
+    return api(path, { method: 'POST', body: JSON.stringify(Object.assign({ projectId: taskState.pid, sessionId: taskState.sid }, body)) })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { status: r.status, ok: r.ok, j: j, stale: taskState.key !== key }; }); });
+  }
+  function taskFail(r) { taskState.error = (r.j && (r.j.message || r.j.error)) || 'The task could not be saved.'; renderTasks(); }
+  function updateTask(id, patch, retried) {
+    var t = findTask(id), body = Object.assign({ id: id }, patch); if (t) body.revision = t.revision;
+    taskState.error = '';
+    return taskPost('/api/tasks/update', body).then(function (r) {
+      if (r.stale) return;
+      if (r.status === 409 && r.j && r.j.error === 'task_stale' && !retried) { if (r.j.task) mergeTask(r.j.task); return updateTask(id, patch, true); }
+      if (!r.ok) { taskFail(r); return loadTasks(); }
+      mergeTask(r.j.task); renderTasks(); return loadTasks();
+    }).catch(function () { taskState.error = 'The task could not be saved.'; renderTasks(); });
+  }
+  function removeTask(id) {
+    taskState.error = '';
+    return taskPost('/api/tasks/remove', { id: id }).then(function (r) {
+      if (r.stale) return;
+      if (!r.ok) { taskFail(r); return loadTasks(); }
+      taskState.tasks = taskState.tasks.filter(function (x) { return x.id !== id; }); renderTasks(); return loadTasks();
+    }).catch(function () { taskState.error = 'The task could not be removed.'; renderTasks(); });
+  }
+  function addTask(title) {
+    taskState.error = '';
+    $('tasksAddBtn').disabled = true;
+    return taskPost('/api/tasks/add', { title: title }).then(function (r) {
+      $('tasksAddBtn').disabled = false;
+      if (r.stale) return;
+      if (!r.ok) { taskFail(r); return; }
+      $('tasksAdd').value = ''; mergeTask(r.j.task); renderTasks(); return loadTasks();
+    }).catch(function () { $('tasksAddBtn').disabled = false; taskState.error = 'The task could not be added.'; renderTasks(); });
+  }
+  function taskMenu(open, t, anchor) {
+    var menu = $('tasksMenu'); if (!menu) return;
+    var prev = taskState.menuId;
+    if (!open) {
+      if (!menu.hidden) menu.hidden = true;
+      taskState.menuId = '';
+      var pb = document.querySelector('#tasksList .tk-row[data-id="' + prev + '"] .mini'); if (pb) pb.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    taskMenu(false);
+    taskState.menuId = t.id; anchor.setAttribute('aria-expanded', 'true');
+    menu.textContent = '';
+    var item = function (label, icon, fn, cls) {
+      var bt = tkEl('button', cls || ''); bt.type = 'button'; bt.setAttribute('role', 'menuitem'); bt.appendChild(tkIcon(icon)); bt.appendChild(document.createTextNode(label));
+      bt.addEventListener('click', function () { taskMenu(false); fn(); }); menu.appendChild(bt);
+    };
+    item('Edit', 'edit', function () { taskState.edit = t.id; taskState.editValue = t.title; renderTasks(); });
+    if (t.status === 'done') item('Reopen', 'check', function () { updateTask(t.id, { status: 'open' }); });
+    else item('Mark done', 'check', function () { updateTask(t.id, { status: 'done' }); });
+    item('Move to top', 'up2', function () {
+      var min = taskState.tasks.reduce(function (m, x) { return Math.min(m, x.position || 0); }, t.position || 0);
+      updateTask(t.id, { position: min - 1 });
+    });
+    item('Remove', 'trash', function () { removeTask(t.id); }, 'danger');
+    menu.hidden = false;
+    var r = anchor.getBoundingClientRect(), h = menu.offsetHeight, w = menu.offsetWidth;
+    menu.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + 'px';
+    menu.style.top = (r.bottom + 4 + h < window.innerHeight - 8 ? r.bottom + 4 : Math.max(8, r.top - h - 4)) + 'px';
+    var first = menu.querySelector('button'); if (first) first.focus();
+  }
+  // focusAdd: the + menu's "Add a task" opens it with the field ready; back: focus returns to the bar (Escape, a switch).
+  function openTasks(open, focusAdd, back) {
+    if (open && !taskState.key) return;
+    var wasIn = $('tasksBar').contains(document.activeElement);
+    taskMenu(false);
+    taskState.open = open; if (!open) { taskState.edit = ''; taskState.error = ''; }
+    renderTasks();
+    if (open && focusAdd) $('tasksAdd').focus();
+    else if (!open && (back || wasIn) && !$('tasksBar').hidden) $('tasksHead').focus();
+  }
+  var tkPhone = window.matchMedia('(max-width: 650px)'); function tkPlaceholder() { $('tasksAdd').placeholder = tkPhone.matches ? 'Add a task' : 'Add a task for this conversation'; } tkPlaceholder(); tkPhone.addEventListener('change', tkPlaceholder);
+  $('tasksHead').addEventListener('click', function () { openTasks(!taskState.open); });
+  $('tasksAddForm').addEventListener('submit', function (e) { e.preventDefault(); var v = $('tasksAdd').value.trim(); if (v) addTask(v).then(function () { if (taskState.open) $('tasksAdd').focus(); }); });
+  $('tasksMenu').addEventListener('keydown', function (e) {
+    var items = Array.prototype.slice.call(this.querySelectorAll('button')), i = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); var id = taskState.menuId; taskMenu(false); focusTaskActions(id); }
+    else if (e.key === 'Tab') { taskMenu(false); }
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !taskState.open) return;
+    if (!$('tasksMenu').hidden || e.defaultPrevented) return; // the menu or an inline edit handles its own Escape
+    e.preventDefault(); e.stopPropagation(); openTasks(false, false, true);
+  }, true);
+  document.addEventListener('click', function (e) {
+    if (!taskState.open && $('tasksMenu').hidden) return;
+    if (e.target.closest && (e.target.closest('#tasksBar') || e.target.closest('#composerTaskItem'))) { if (!$('tasksMenu').hidden && !e.target.closest('#tasksMenu') && !e.target.closest('.tk-acts')) taskMenu(false); return; }
+    taskMenu(false); if (taskState.open) openTasks(false);
+  }, true);
+  $('composerTaskItem').addEventListener('click', function () { plusMenu(false); openTasks(true, true); });
   // ---- delegates: the orchestrator's hidden workers, one bar above the composer ----
   var delegateState = { key: '', list: [], open: false, saying: '' };
   function syncDelegates() {
@@ -3973,6 +4298,12 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     if (messageId && String(messageId).indexOf('bot-notice:') === 0 && (urgent === undefined ? /^Bot needs you:/.test(String(text)) : urgent)) d.dataset.botUrgent = '1';
     // An agent edited, dismissed or answered a question card: the owner always sees it (a 'keep' row in rc-chat.js).
     if (messageId && String(messageId).indexOf('question-action:') === 0) d.dataset.questionAction = '1';
+    // A task started, done or blocked: one quiet line with the state mark (a 'keep' row in rc-chat.js).
+    var tl = /^task:[^:]+:(\w+):/.exec(messageId || '');
+    if (tl) {
+      d.dataset.taskLine = '1'; d.classList.add('task-line');
+      d.appendChild(tkMark(tl[1] === 'done' ? 'done' : tl[1] === 'blocked' ? 'blocked' : tl[1] === 'started' ? 'in_progress' : 'open'));
+    }
     var s2 = document.createElement('span'); s2.textContent = text; d.appendChild(s2); return d;
   }
   // The Bot's message to its owner (message_owner): a real Bot bubble with a small tag. From history it is
@@ -4365,6 +4696,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
   function handleEvent(kind, data) {
     if (kind === 'assistant_delta') { liveDelta(data); return; }
     if (liveEl && (kind === 'session_done' || kind === 'session_error' || kind === 'turn_orphaned' || kind === 'session_started' || (kind === 'assistant_text' && !data.parentToolUseId))) clearLive();
+    if (kind === 'tasks_changed') { onTasksChanged(data); return; }
     if (kind === 'owner_view') { markForOwner(data.projectId, data.sessionId, data.messageId); return; }
     if (kind === 'read_state') { if (data.projectId && data.sessionId) { applyServerRead(viewKey(data.projectId, data.sessionId), data); applyNotifs(); } return; }
     if(kind==='message_delivery'){var receipt=deliveryRecords&&deliveryRecords.get(data.requestId);if(receipt){receipt.status=data.status;receipt.sessionId=data.sessionId||receipt.sessionId;saveDelivery(receipt).catch(function(){});}return;}
@@ -4403,6 +4735,12 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
           if (qahost === chatEl) { if (qaStick) down(); updateJump(); }
         } else appendNode(pid, sid, qaNode);
       }
+      return;
+    }
+    // A task started, done or blocked: the journal's quiet notice row, live (deduped by its id, so a reload or a replay never doubles it).
+    if (kind === 'task_notice' && pid && sid && typeof data.text === 'string' && String(data.messageId || '').indexOf('task:') === 0) {
+      var tnhost = mineConvo ? chatEl : viewOf(pid, sid).frag;
+      if (!Array.prototype.some.call(tnhost.querySelectorAll('[data-message-source-id]'), function (el) { return el.dataset.messageSourceId === data.messageId; })) appendNode(pid, sid, nodeNotice(data.text, data.messageId, false));
       return;
     }
     if (kind === 'bot_message' && pid && sid && typeof data.text === 'string' && data.text.trim()) { appendOwnerLive(pid, sid, { id: data.id, text: data.text.trim(), needsYou: !!data.needsYou, ts: data.at || data.ts, src: 'event' }); return; }
@@ -5050,10 +5388,18 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
       var count = document.createElement('input'); count.id = 'autopilotCount'; count.className = 'm-in'; count.type = 'number'; count.min = '1'; count.max = '500'; count.required = true; count.value = String(last.count || 20); form.appendChild(count);
       var instructionLabel = document.createElement('label'); instructionLabel.htmlFor = 'autopilotInstruction'; instructionLabel.textContent = 'Standing instruction (optional)'; form.appendChild(instructionLabel);
       var instruction = document.createElement('textarea'); instruction.id = 'autopilotInstruction'; instruction.className = 'm-in'; instruction.rows = 4; instruction.maxLength = 4000; instruction.placeholder = apInstructionPlaceholder; instruction.value = last.instruction || ''; form.appendChild(instruction);
+      var nOpen = taskOpenCount();
+      var untilRow = document.createElement('label'); untilRow.className = 'ap-until'; untilRow.htmlFor = 'autopilotUntilTasks';
+      var until = document.createElement('input'); until.type = 'checkbox'; until.id = 'autopilotUntilTasks'; until.checked = false; until.disabled = !nOpen;
+      var untilText = document.createElement('span'); untilText.textContent = 'Run until the task list is done';
+      var untilHint = document.createElement('small'); untilHint.id = 'autopilotUntilHint'; untilHint.textContent = nOpen ? nOpen + ' open · stops when none are left or only blocked ones remain; the step count and stop phrase still apply' : 'Add tasks first';
+      until.setAttribute('aria-describedby', 'autopilotUntilHint');
+      var untilCol = document.createElement('span'); untilCol.className = 'ap-until-text'; untilCol.appendChild(untilText); untilCol.appendChild(untilHint);
+      untilRow.appendChild(until); untilRow.appendChild(untilCol); form.appendChild(untilRow);
       var acts = document.createElement('div'); acts.className = 'modal-actions';
       var cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'send ghost'; cancel.textContent = 'Cancel'; cancel.addEventListener('click', function () { done(null); });
       var ok = document.createElement('button'); ok.type = 'submit'; ok.className = 'send'; ok.textContent = 'Enable'; acts.appendChild(cancel); acts.appendChild(ok); form.appendChild(acts);
-      form.addEventListener('submit', function (e) { e.preventDefault(); done({ count: Number(count.value), instruction: instruction.value }); });
+      form.addEventListener('submit', function (e) { e.preventDefault(); done({ count: Number(count.value), instruction: instruction.value, untilTasksDone: until.checked && !until.disabled }); });
       card.appendChild(form); setTimeout(function () { count.focus(); count.select(); }, 20);
     });
   }
@@ -5077,7 +5423,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     var sid = lastSessionId, pid = currentProjectId, rem = ap.remaining;
     var d = document.createElement('div'); d.className = 'apbar';
     d.appendChild(icon('repeat', 'sm'));
-    var l = document.createElement('span'); l.className = 'lbl'; var steps = rem + ' step' + (rem === 1 ? '' : 's') + ' left'; var long = ap.paused ? 'Autopilot paused · ' + (ap.pauseReason || '') + ' · ' + steps : 'Autopilot on · ' + steps; l.textContent = long; l.title = long; d.appendChild(l);
+    var l = document.createElement('span'); l.className = 'lbl'; var steps = rem + ' step' + (rem === 1 ? '' : 's') + ' left'; var until = ap.untilTasksDone ? ' · until the task list is done' + (taskState.key === pid + '::' + sid ? ' · ' + taskOpenCount() + ' open' : '') : ''; var long = ap.paused ? 'Autopilot paused · ' + (ap.pauseReason || '') + ' · ' + steps + until : 'Autopilot on · ' + steps + until; l.textContent = long; l.title = long; d.appendChild(l);
     if (ap.instruction) { var instruction = document.createElement('button'); instruction.className = 'ap-instruction'; instruction.textContent = ap.instruction.replace(/\s+/g, ' '); instruction.title = ap.instruction; instruction.setAttribute('aria-label', 'Edit standing instruction: ' + ap.instruction); instruction.addEventListener('click', function () { editAutopilotInstruction(pid, sid); }); l.appendChild(instruction); }
     var edit = document.createElement('button'); edit.textContent = 'Edit'; edit.addEventListener('click', function () { editAutopilotInstruction(pid, sid); }); d.appendChild(edit);
     var stop = document.createElement('button'); stop.textContent = 'Stop'; stop.addEventListener('click', function () { api('/api/autopilot/stop', { method: 'POST', body: JSON.stringify({ sessionId: sid }) }).catch(function () {}); }); d.appendChild(stop);
@@ -5090,7 +5436,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     var pid = currentProjectId, sid = lastSessionId;
     api('/api/autopilot/last?projectId=' + encodeURIComponent(pid) + '&sessionId=' + encodeURIComponent(sid)).then(function (r) { if (r.status === 404) return {}; if (!r.ok) throw new Error('Could not load autopilot defaults'); return r.json(); }).then(autopilotDialog).then(function (settings) {
       if (settings == null) return;
-      return saveAutopilot('/api/autopilot', { projectId: pid, sessionId: sid, count: settings.count, instruction: settings.instruction });
+      return saveAutopilot('/api/autopilot', Object.assign({ projectId: pid, sessionId: sid, count: settings.count, instruction: settings.instruction }, settings.untilTasksDone ? { untilTasksDone: true } : {}));
     }).catch(function (e) { addSys(e.message, 'banner'); });
   });
   function loadAutopilot() { return api('/api/autopilot').then(function (r) { return r.json(); }).then(function (m) { apState = m || {}; renderAutopilot(); }).catch(function () {}); }
@@ -6783,7 +7129,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
       reconnectDelay = Math.min(reconnectDelay * 2, 30000);
       clearTimeout(reconnectTimer); reconnectTimer = setTimeout(connect, delay);
     };
-    ['chat_files', 'projects', 'session_started', 'assistant_text', 'assistant_delta', 'supervisor', 'session_done', 'conversation_settled', 'background_state', 'session_error', 'message_rejected', 'activity', 'turn_state', 'project_selected', 'project_removed', 'turn_orphaned', 'autopilot', 'queue', 'conversation', 'question', 'question_dismissed', 'question_answered', 'identity_held', 'active_model', 'settings', 'accounts', 'mcp_approval', 'message_delivery', 'steered', 'memory_context', 'memory_warning', 'jev_decision', 'jev_fork', 'delegate_report', 'delegate_update', 'delegate_warning', 'advisor_state', 'advisor_consult', 'advisor_call', 'turn_result', 'cron_failed', 'restart_interrupted', 'read_state', 'bot_notice', 'bot_message', 'bot_attention', 'owner_view', 'session_reset', 'question_agent_action', 'state_changed', 'state_conflict'].forEach(function (kind) {
+    ['chat_files', 'projects', 'session_started', 'assistant_text', 'assistant_delta', 'supervisor', 'session_done', 'conversation_settled', 'background_state', 'session_error', 'message_rejected', 'activity', 'turn_state', 'project_selected', 'project_removed', 'turn_orphaned', 'autopilot', 'queue', 'conversation', 'question', 'question_dismissed', 'question_answered', 'identity_held', 'active_model', 'settings', 'accounts', 'mcp_approval', 'message_delivery', 'steered', 'memory_context', 'memory_warning', 'jev_decision', 'jev_fork', 'delegate_report', 'delegate_update', 'delegate_warning', 'advisor_state', 'advisor_consult', 'advisor_call', 'turn_result', 'cron_failed', 'restart_interrupted', 'read_state', 'bot_notice', 'bot_message', 'bot_attention', 'owner_view', 'session_reset', 'question_agent_action', 'state_changed', 'state_conflict', 'tasks_changed', 'task_notice'].forEach(function (kind) {
       es.addEventListener(kind, function (evt) {
         if (evt.lastEventId) lastSeq = Number(evt.lastEventId) || lastSeq;
         var data; try { data = JSON.parse(evt.data); } catch (e) { return; }
@@ -7825,7 +8171,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
   function plusMenu(open) {
     var menu = $('composerPlusMenu'), btn = $('composerPlusBtn');
     if (open === undefined) open = menu.hidden;
-    if (open) { helperMenu(false); runMenu(false); formatMenu(false); $('composerRefItem').hidden = !(document.body.classList.contains('rc-chat-active') && $('rcChatReference')); }
+    if (open) { helperMenu(false); runMenu(false); formatMenu(false); $('composerRefItem').hidden = !(document.body.classList.contains('rc-chat-active') && $('rcChatReference')); $('composerTaskItem').hidden = !taskKey(); }
     menu.hidden = !open; btn.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) {
       var r = btn.getBoundingClientRect(), w = Math.min(280, window.innerWidth - 24);

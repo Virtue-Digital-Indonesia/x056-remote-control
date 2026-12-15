@@ -52,7 +52,7 @@ afterAll(async () => { await app?.close(); manager?.memory().close(); rmSync(dir
 
 describe('all advertised output contracts', () => {
   it('compiles all useful object schemas strictly and rejects empty or wrong results', () => {
-    expect(TOOLS).toHaveLength(74);
+    expect(TOOLS).toHaveLength(78);
     expect(validators.size).toBe(TOOLS.length);
     for (const tool of TOOLS) {
       expect(tool.outputSchema.type).toBe('object');
@@ -476,6 +476,7 @@ describe('all advertised output contracts', () => {
   });
 
   it('state tools are exercised in mcp-state-tools.test.ts', () => { for (const n of ['state_get', 'state_list', 'state_set', 'state_history', 'state_pin']) covered.add(n); });
+  it('task tools are exercised in tasks-mcp.test.ts', () => { for (const n of ['task_list', 'task_add', 'task_update', 'task_remove']) covered.add(n); });
 
   it('covers every advertised action', () => { expect([...covered].sort()).toEqual(TOOLS.map(t => t.name).sort()); });
 });
