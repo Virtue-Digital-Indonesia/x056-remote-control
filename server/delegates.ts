@@ -197,6 +197,7 @@ export function delegateInstructions(role: string): string {
     'Your final message of EVERY turn is your REPORT to the orchestrator. First line: one of DONE, NEEDS ORCHESTRATOR, NEEDS HUMAN or BLOCKED, then a one-line summary. Then the evidence: files changed, commands and their results, URLs, and exactly what you need if anything.',
     'Never end with a question block for the user; put what you need in the report. Do not deploy, push, or change shared or production systems unless your brief explicitly says so.',
     'You can read other conversations with the x056 tools, and message one when your brief calls for it (for example to hand a finding to the conversation that owns that code); report back to your orchestrator rather than coordinating the team yourself. You cannot start delegates of your own.',
+    'TASK LIST. You work on your orchestrator\'s task list: task_list shows it, and task_update / task_add change it. Mark your task in_progress when you start and done when it is done; add it (task_add) if it is not on the list.',
   ].join('\n');
 }
 

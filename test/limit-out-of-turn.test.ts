@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SessionManager, type GatewayEvent } from '../server/manager.js';
 import { AccountRegistry } from '../src/accounts.js';
 import { parseLimitReset } from '../src/detector.js';
-import { readMessageSender } from '../src/message-sender.js';
+import { readMessageSender, stripTeamLine } from '../src/message-sender.js';
 import { PersistentTurns } from '../src/persistent.js';
 import type { RunSessionOptions, SessionResult } from '../src/failover.js';
 
@@ -33,7 +33,7 @@ function fakeCli() {
   return {
     child, st,
     emit: (e: unknown) => child.stdout.emit('data', Buffer.from(JSON.stringify(e) + '\n')),
-    prompts: () => written.map((w) => JSON.parse(w)).filter((m) => m.type === 'user').map((m) => String(m.message.content[0].text)),
+    prompts: () => written.map((w) => JSON.parse(w)).filter((m) => m.type === 'user').map((m) => stripTeamLine(String(m.message.content[0].text))),
   };
 }
 

@@ -1323,6 +1323,23 @@ contract `docs/task-list-contract.md`.
   open tasks.
 - **MCP** `task_list`, `task_add`, `task_update`, `task_remove` (both
   providers); `BASE_SYSTEM_NOTE` (5c) tells agents to keep it current.
+- **Making agents use it (2026-12-19, owner: "ensure that the agents know how
+  to use the task list feature and actually uses it"; in the first hours live
+  only 1 of 11 turns did).** A system note alone is trust, so: (1) every turn
+  carries ONE line in the MESSAGE (`taskTurnLine`, prefix `[Task list:`,
+  stripped by `stripTeamLine`): empty list -> "put its steps on the list with
+  task_add before you start ...", else "N open. Keep it current ...";
+  not for the Bot's chat, recaps, slash commands; delegates get it from their
+  orchestrator's list plus a sentence in `delegateInstructions`. (2) A
+  gateway nudge (`server/task-nudge.ts`, `TASK_NUDGE_AFTER = 8`): a turn that
+  reaches 8 main-thread tool calls (Claude `tool_use` without
+  `parent_tool_use_id`; Codex command / mcp / file-change items) with no
+  `task_*` call gets ONE steered reminder (`steerSession`, not human: relay
+  chain and question cards untouched), shown only as the quiet task line
+  "Reminded the agent to use the task list", logged `task_nudge` in
+  events.jsonl; not for recaps, the Bot or delegates; `X056_TASK_NUDGE=off`.
+  (3) `GET /api/tasks/usage?sinceHours=24` measures turns, turns with task
+  activity, nudges, per conversation.
 - **Every turn** carries an `[Open tasks]` section inside the
   `[Shared memory reference]` wrapper (after pinned state), even when memory
   is off, so every strip path removes it; max 20 items / 1,500 chars.

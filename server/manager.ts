@@ -37,7 +37,8 @@ import { projectSpacesRecoveryReport } from './project-spaces-recovery.js';
 import { cleanMemorySource } from './memory-sources.js';
 import { RoutingState, type ConversationRoute } from './routing-state.js';
 import { expandStateRefs, pinnedContext } from './state-pins.js';
-import { openTasksBlock, taskCounts } from './tasks.js';
+import { openTasksBlock, taskCounts, taskTurnLine } from './tasks.js';
+import { TASK_NUDGE_NOTICE, TASK_NUDGE_TEXT, TaskNudgeWatcher, taskNudgeEnabled } from './task-nudge.js';
 const openTasksSafe = (stateDir: string, pid: string, sid: string): string => { try { return openTasksBlock(stateDir, pid, sid); } catch { return ''; } };
 import { AccountAnalytics } from '../src/account-analytics.js';
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -2679,6 +2680,19 @@ export class SessionManager {
     return c;
   }
 
+  /** The task list reminder, steered into the conversation's running turn.
+   *  Not human (no relay reset, no question close, no owner message); the
+   *  steer itself reads back as nothing (stripTeamLine), and the chat gets one
+   *  quiet `task:` notice line instead. Refused = nothing more happens. */
+  async nudgeTasks(pid: string, sid: string, steps: number, isCurrentTurn: () => boolean = () => this.runs.has(sid)): Promise<boolean> {
+    if (!isCurrentTurn()) return false;
+    const ok = await this.steerSession(pid, sid, TASK_NUDGE_TEXT, { humanOrigin: false, requireTurn: true });
+    if (!ok) return false;
+    try { new EventLog(join(this.opts.stateDir, 'events.jsonl')).append({ type: 'task_nudge', projectId: pid, sessionId: sid, steps }); } catch { /* measurement only */ }
+    try { this.taskNotice(pid, sid, `task:nudge:reminded:${Date.now()}`, TASK_NUDGE_NOTICE); } catch { /* a chat line never fails a turn */ }
+    return true;
+  }
+
   /** Steer text into a live process by its conversation key (a delegate has
    *  no project conversation, so `steerSession` would refuse it). Works
    *  whether a pool's injectMessage answers a boolean or a promise of one. */
@@ -3168,7 +3182,7 @@ export class SessionManager {
         log,
         sessionId: d.sessionId,
         cwd: d.cwd,
-        prompt: withTeamLine(prompt, advisorLine),
+        prompt: withTeamLine(withTeamLine(prompt, advisorLine), taskTurnLine(this.opts.stateDir, parentPid, parentSid)),
         resume: d.turns > 0 || !!d.sessionStarted,
         providerSessionId,
         adapter,
@@ -5158,7 +5172,18 @@ export class SessionManager {
       const advisorLine = runAdvisor ? advisorTurnLine(adapter.id) : undefined;
       const openLine = openAtStart.length && openQuestion ? openQuestionLine(openAsks, openQuestion.at) : undefined;
       const ownerLine = run.ownerAgent ? OWNER_HIDDEN_LINE : undefined;
-      const withLines = (p: string, teamLine?: string) => withTeamLine(withTeamLine(withTeamLine(withTeamLine(p, teamLine), advisorLine), openLine), ownerLine);
+      // The task list: one line on every turn (empty or N open), except the
+      // Bot's chat, a recap (it must not start work) and slash commands
+      // (withTeamLine skips those). A store that cannot be read: no line.
+      const botChat = this.bot().isBotProject(pid);
+      const isRecap = runOpts?.sender?.kind === 'recap';
+      const taskLine = botChat || isRecap ? undefined : taskTurnLine(this.opts.stateDir, pid, sessionId);
+      const withLines = (p: string, teamLine?: string) => withTeamLine(withTeamLine(withTeamLine(withTeamLine(withTeamLine(p, teamLine), advisorLine), taskLine), openLine), ownerLine);
+      // The in-turn reminder: once per turn, after TASK_NUDGE_AFTER main-thread
+      // tool calls with no task_* call, steered into THIS run only.
+      const nudge = !botChat && !isRecap && !prompt.trimStart().startsWith('/') && taskNudgeEnabled()
+        ? new TaskNudgeWatcher(adapter.id, (steps) => { void this.nudgeTasks(pid, sessionId, steps, () => this.runs.get(sessionId) === run).catch(() => {}); })
+        : undefined;
       // The advisor that actually runs: chosen from the model the turn runs
       // on AFTER the pick. Chosen from the saved one, a Fable pick on a
       // conversation saved as Opus ran `--advisor opus` on a Fable main,
@@ -5264,6 +5289,7 @@ export class SessionManager {
         control: (c) => { run.control = c; },
         tap: (e: RawEvent) => {
           watcher?.observe(e);
+          try { nudge?.observe(e); } catch { /* never break the stream */ }
           // Claude's advisor, live: a card while it reviews, its outcome after.
           if (advisor && e.type === 'assistant') {
             for (const b of ((e as { message?: { content?: unknown[] } }).message?.content ?? []) as { type?: string; name?: string; content?: { type?: string; error_code?: string } }[]) {

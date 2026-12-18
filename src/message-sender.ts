@@ -54,8 +54,16 @@ export function readMessageSender(text: string): { text: string; sender?: Messag
 export const TEAM_LINE_PREFIX = '[Agent team this turn: ';
 /** The advisor's per-turn line (Claude, advisor on), same mechanism. */
 export const ADVISOR_LINE_PREFIX = '[Advisor on: ';
-// Either line, or both stacked, at the end (before the sender marker).
-const TEAM_LINE = /(?:\n\n\[(?:Agent team this turn|Advisor on|Open question to the owner, still unanswered|Hidden from the owner): [^\n]*\])+\s*$/;
+/** The task list's per-turn line (server/tasks.ts `taskTurnLine`), same mechanism. */
+export const TASK_LINE_PREFIX = '[Task list: ';
+// Any of the per-turn lines, stacked in any order, at the end (before the sender marker).
+const TEAM_LINE = /(?:\n\n\[(?:Agent team this turn|Advisor on|Open question to the owner, still unanswered|Hidden from the owner|Task list): [^\n]*\])+\s*$/;
+/** The gateway's in-turn task list reminder (server/task-nudge.ts), steered
+ *  into a running turn. It is a whole message of its own, so on read-back the
+ *  message is dropped entirely (the chat shows a quiet notice line instead).
+ *  A steer can arrive wrapped in a <system-reminder>. */
+export const TASK_NUDGE_PREFIX = '[Task list reminder from the gateway] ';
+const TASK_NUDGE_ONLY = /^\s*(?:<system-reminder>\s*)?\[Task list reminder from the gateway\][^\n]*(?:\s*<\/system-reminder>)?\s*$/;
 export function withTeamLine(text: string, line: string | undefined): string {
   if (!line || text.trimStart().startsWith('/')) return text;
   const r = readMessageSender(text);
@@ -76,8 +84,11 @@ export function openQuestionLine(questions: (string | { question: string; id?: s
   const card = at ? ` Card at=${at}.` : '';
   return `${OPEN_QUESTION_LINE_PREFIX}${questions.slice(0, 6).map(one).join(', ')}.${card} Only if THIS message gives the owner's answer or makes a question moot, close it with the x056 tool answer_question (the owner's answer) or dismiss_question (moot, with a reason). Never close one while you still need the owner's answer.]`;
 }
-/** Removes the team line, the advisor line and the open-question line (whichever are there). */
+/** Removes the per-turn lines (team, advisor, open question, hidden-from-owner,
+ *  task list; whichever are there). A message that is only the gateway's task
+ *  list reminder reads back as empty. */
 export function stripTeamLine(text: string): string {
+  if (TASK_NUDGE_ONLY.test(text)) return '';
   return text.replace(TEAM_LINE, '');
 }
 

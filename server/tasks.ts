@@ -5,6 +5,7 @@
 // server/tasks.controller.ts.
 import { randomBytes } from 'node:crypto';
 import { gatewayDb, transaction } from './gateway-db.js';
+import { TASK_LINE_PREFIX } from '../src/message-sender.js';
 
 /** Decision 2 (owner, 2026-12-15): may another conversation or the Bot ADD to this list? */
 export const TASKS_CROSS_CHAT_ADD = true;
@@ -267,4 +268,27 @@ export function openTasksBlock(stateDir: string, pid: string, sid: string): stri
   let out = render(n);
   while (n > 0 && out.length > TASK_BLOCK_CHARS) out = render(--n);
   return out;
+}
+
+// ---- the turn's one-line "[Task list: ...]" reminder ----
+// The "[Open tasks]" block alone (and a system-note line) left the list
+// unused: 11 turns after it went live, one conversation touched it. Like the
+// advisor line, this rides in the MESSAGE (never the system prompt, which is
+// process identity) and `stripTeamLine` removes it on read-back.
+
+/** The line for a list with `active` tasks not done or dropped (open, in
+ *  progress or blocked). */
+export function taskLineText(active: number): string {
+  return active > 0
+    ? `${TASK_LINE_PREFIX}${active} open. Keep it current: mark a task in_progress when you start it and done when it is done (task_update); add steps you discover (task_add).]`
+    : `${TASK_LINE_PREFIX}empty. If this request takes more than one step, put its steps on the list with task_add before you start, then mark each in_progress and done (task_update) as you go.]`;
+}
+
+/** This conversation's per-turn task line; undefined when the store cannot be
+ *  read (fail open: the turn goes without it). */
+export function taskTurnLine(stateDir: string, pid: string, sid: string): string | undefined {
+  try {
+    const c = taskCounts(stateDir, pid, sid);
+    return taskLineText(c.open + c.in_progress + c.blocked);
+  } catch { return undefined; }
 }

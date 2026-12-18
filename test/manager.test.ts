@@ -1,4 +1,4 @@
-import { readMessageSender } from '../src/message-sender.js';
+import { readMessageSender, stripTeamLine } from '../src/message-sender.js';
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -110,7 +110,7 @@ describe('SessionManager', () => {
     const seen: GatewayEvent[] = [];
     mgr.subscribe((e) => seen.push(e));
     const sid = mgr.start('do it');
-    expect(calls[0]?.prompt ?? '').toBe('do it');
+    expect(stripTeamLine(calls[0]?.prompt ?? '')).toBe('do it');
     await waitFor(() => mgr.snapshot().running === false && seen.some((e) => e.kind === 'session_done'));
     const kinds = seen.map((e) => e.kind);
     expect(kinds).toEqual(expect.arrayContaining(['session_started', 'assistant_text', 'supervisor', 'session_done']));
@@ -321,7 +321,7 @@ describe('SessionManager', () => {
     mgr.start('first');
     mgr.enqueue(pid, { text: 'queued follow-up' }); // queued while the first turn runs
     await waitFor(() => calls.length === 2, 3000);
-    expect(calls[1].prompt).toBe('queued follow-up');
+    expect(stripTeamLine(calls[1].prompt)).toBe('queued follow-up');
     expect(calls[1].resume).toBe(true);
     expect(mgr.queues()[pid] ?? []).toEqual([]); // drained
   });
@@ -334,7 +334,7 @@ describe('SessionManager', () => {
     expect(calls.length).toBe(1);
     mgr.enqueue(pid, { text: 'queued while idle' }); // would otherwise strand forever
     await waitFor(() => calls.length === 2, 3000);
-    expect(calls[1].prompt).toBe('queued while idle');
+    expect(stripTeamLine(calls[1].prompt)).toBe('queued while idle');
     expect(calls[1].resume).toBe(true);
     expect(mgr.queues()[pid] ?? []).toEqual([]); // drained, not stranded
   });
@@ -359,7 +359,7 @@ describe('SessionManager', () => {
     expect(mgr.queues()[pid].map((q) => ({ t: q.text, s: q.sessionId }))).toEqual([{ t: 'follow-up for main', s: main }]);
     await waitFor(() => calls.length === 3, 4000);          // both initial turns + the drained follow-up
     const drained = calls[2];
-    expect(drained.prompt).toBe('follow-up for main');
+    expect(stripTeamLine(drained.prompt)).toBe('follow-up for main');
     expect(drained.sessionId).toBe(main);                   // resumed MAIN, NOT handoff (the current conversation)
     expect(mgr.queues()[pid] ?? []).toEqual([]);
   });
@@ -432,7 +432,7 @@ describe('SessionManager', () => {
     // now start('y') should succeed (not throw BusyError)
     const sid = mgr.start('y');
     expect(calls.length).toBe(1);
-    expect(calls[0]?.prompt).toBe('y');
+    expect(stripTeamLine(calls[0]?.prompt ?? '')).toBe('y');
     await waitFor(() => mgr.snapshot().running === false);
   });
 

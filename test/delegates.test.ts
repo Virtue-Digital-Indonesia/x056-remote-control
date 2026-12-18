@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AccountRegistry } from '../src/accounts.js';
 import type { RunSessionOptions, SessionResult } from '../src/failover.js';
-import { readMessageSender } from '../src/message-sender.js';
+import { readMessageSender, stripTeamLine } from '../src/message-sender.js';
 import { SessionManager } from '../server/manager.js';
 import { autoDismissible, saysDone, DelegateStore, decideGate, digest, checkRole, shouldWake, MAX_DELEGATES, ROUND_LIMIT, type Delegate, type DelegateReport } from '../server/delegates.js';
 import type { ForkDecision } from '../server/jev.js';
@@ -86,7 +86,9 @@ describe('delegates on the gateway', () => {
     const d = f.mgr.startDelegate(pid, sid, { role: 'backend', brief: 'Fix the login test.' });
     await tick();
     const run = f.calls.at(-1)!;
-    expect(run).toMatchObject({ sessionId: d.sessionId, cwd: f.dir, prompt: 'Fix the login test.', resume: false });
+    expect({ ...run, prompt: stripTeamLine(run.prompt) }).toMatchObject({ sessionId: d.sessionId, cwd: f.dir, prompt: 'Fix the login test.', resume: false });
+    // A delegate turn carries its orchestrator's task line.
+    expect(run.prompt).toContain('[Task list: empty.');
     expect(run.mcp).toBeUndefined();
     expect(run.appendSystemPrompt).toMatch(/DELEGATE MODE\. You are "backend"/);
     const listed = f.mgr.listProjects().projects.flatMap((p) => p.conversations ?? []).map((c) => c.sessionId);
@@ -124,7 +126,7 @@ describe('delegates on the gateway', () => {
     const cxRun = f.calls.at(-1)!;
     expect(cxRun.sessionId).toBe(cx.sessionId);
     expect(cxRun.advisor).toBeUndefined();
-    expect(cxRun.prompt).toBe('Port the parser.');
+    expect(stripTeamLine(cxRun.prompt)).toBe('Port the parser.');
     cxRun.tap?.({ type: 'item.completed', item: { type: 'agent_message', text: 'on it' } } as never);
     for (let i = 0; i < 5; i++) cxRun.tap?.({ type: 'item.completed', item: { type: 'command_execution', command: 'make', exit_code: 2 } } as never);
     cxRun.tap?.({ type: 'item.completed', item: { type: 'todo_list', items: [{ text: 'x' }] } } as never);
@@ -192,14 +194,14 @@ describe('delegates on the gateway', () => {
     expect(f.mgr.delegateFollowup(pid, sid, a.id, 'Also add a test.')).toEqual({ id: a.id, status: 'queued' });
     f.finish(a.sessionId, 'DONE: A'); await tick();
     const next = f.calls.at(-1)!;
-    expect(next).toMatchObject({ sessionId: a.sessionId, prompt: 'Also add a test.', resume: true });
+    expect({ ...next, prompt: stripTeamLine(next.prompt) }).toMatchObject({ sessionId: a.sessionId, prompt: 'Also add a test.', resume: true });
     // Still working on the follow-up, so the "done" waits.
     expect(queued(f.mgr, pid, sid)).toHaveLength(0);
     // A person stepping in is marked as such.
     f.finish(a.sessionId, 'DONE: test added'); await tick();
     f.mgr.delegateFollowup(pid, sid, a.id, 'Rename it.', true);
     await tick();
-    expect(f.calls.at(-1)!.prompt).toBe('[From the user, directly]\nRename it.');
+    expect(stripTeamLine(f.calls.at(-1)!.prompt)).toBe('[From the user, directly]\nRename it.');
   });
 
   it('is bounded: 8 active, unique roles, and 40 dispatches until the user writes again', async () => {
@@ -391,7 +393,7 @@ describe('delegates on the gateway', () => {
       const w1 = f.mgr.listDelegates(pid, sid).find((d) => d.id === ds[1].id)!;
       expect(w1).toMatchObject({ working: true, turns: 1 });
       expect(w1.dismissedAt).toBeUndefined();
-      expect(f.calls.at(-1)).toMatchObject({ sessionId: ds[1].sessionId, prompt: 'more', resume: true });
+      expect({ ...f.calls.at(-1)!, prompt: stripTeamLine(f.calls.at(-1)!.prompt) }).toMatchObject({ sessionId: ds[1].sessionId, prompt: 'more', resume: true });
       // Persisted: a restart still knows who was put away.
       const again = new SessionManager({ stateDir: f.stateDir, workspaceRoot: f.dir, runSessionFn: (async () => new Promise(() => {})) as never });
       expect(again.listDelegates(pid, sid).filter((d) => d.dismissedAt).length).toBe(f.mgr.listDelegates(pid, sid).filter((d) => d.dismissedAt).length);

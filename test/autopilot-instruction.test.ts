@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AccountRegistry } from '../src/accounts.js';
 import { autopilotStopInstruction, composeAutopilotPrompt, DEFAULT_AUTOPILOT_PROMPT } from '../src/autopilot.js';
-import { readMessageSender, withMessageSender } from '../src/message-sender.js';
+import { readMessageSender, stripTeamLine, withMessageSender } from '../src/message-sender.js';
 import type { RunSessionOptions, SessionResult } from '../src/failover.js';
 import { SessionManager, type GatewayEvent } from '../server/manager.js';
 
@@ -49,7 +49,7 @@ describe('autopilot standing instruction', () => {
     await until(() => f.calls.length === 2 && !f.mgr.snapshot().running);
     const sent = readMessageSender(f.calls[1].prompt);
     expect(sent.sender?.kind).toBe('autopilot');
-    expect(sent.text).toBe('  Custom base  \n\n' + autopilotStopInstruction('FINISHED') + '\n\nStanding instruction from the user:\nFollow docs/plan.md\nTick off each item');
+    expect(stripTeamLine(sent.text)).toBe('  Custom base  \n\n' + autopilotStopInstruction('FINISHED') + '\n\nStanding instruction from the user:\nFollow docs/plan.md\nTick off each item');
     expect(f.mgr.autopilotStatus()[sid]).toBeUndefined();
     expect(f.mgr.autopilotLast(f.p.id, sid)).toEqual({ count: 3, instruction: 'Follow docs/plan.md\nTick off each item' });
     expect(f.events.filter(e => e.kind === 'autopilot' && e.data.active).at(-1)?.data).toMatchObject({ count: 3, remaining: 2, instruction: 'Follow docs/plan.md\nTick off each item' });
@@ -104,7 +104,7 @@ describe('autopilot standing instruction', () => {
     const f = fixture(), sid = f.mgr.start('initial', undefined, undefined, f.p.id);
     f.mgr.setAutopilot(f.p.id, sid, { count: 1, stopPhrase: 'FINISHED', instruction: 'Follow the plan' });
     await until(() => f.calls.length === 2 && !f.mgr.snapshot().running);
-    const text = readMessageSender(f.calls[1].prompt).text;
+    const text = stripTeamLine(readMessageSender(f.calls[1].prompt).text);
     expect(text).toBe(DEFAULT_AUTOPILOT_PROMPT + ' ' + autopilotStopInstruction('FINISHED') + '\n\nStanding instruction from the user:\nFollow the plan');
     expect(text).not.toContain('AUTOPILOT_DONE');
     expect(f.mgr.autopilotLast(f.p.id, sid)).toEqual({ count: 1, instruction: 'Follow the plan' });

@@ -8,6 +8,7 @@ import {
   TASKS_CROSS_CHAT_ADD, TaskError, addTask, listTasks, removeTask, updateTask,
   type TaskActor, type TaskMutation, type UpdateInput,
 } from './tasks.js';
+import { taskUsage } from './tasks-usage.js';
 
 type Caller = { callerProjectId?: unknown; callerSessionId?: unknown; delegate?: unknown; from?: unknown };
 type Target = { projectId?: unknown; sessionId?: unknown };
@@ -87,6 +88,19 @@ export class TasksController {
       try { this.manager.flagNeedsMe(pid, sid, { reason, action: 'unblock' }); }
       catch (e) { if (!(e instanceof QuestionAskRefused)) console.warn('[tasks] could not raise the needs-you flag', e); }
     }
+  }
+
+  /** Is the list used? Turns, turns with task activity, nudges, per conversation
+   *  (operator measurement; reads the events.jsonl tail and the task tables). */
+  @Get('usage') usage(@Query() q: { sinceHours?: string }) {
+    return this.call(() => {
+      const hours = q?.sinceHours === undefined ? 24 : Number(q.sinceHours);
+      if (!Number.isFinite(hours) || hours <= 0) throw new TaskError('invalid', 'sinceHours must be a positive number');
+      const convs = this.manager.listProjects().projects.flatMap((p) => {
+        try { return this.manager.listConversations(p.id).map((c) => ({ projectId: p.id, sessionId: c.sessionId, title: c.title })); } catch { return []; }
+      });
+      return taskUsage(this.state, convs, hours);
+    });
   }
 
   @Get() list(@Query() q: Target) {

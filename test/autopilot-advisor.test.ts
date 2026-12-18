@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { AccountRegistry } from '../src/accounts.js';
 import type { RunSessionOptions, SessionResult } from '../src/failover.js';
-import { readMessageSender } from '../src/message-sender.js';
+import { readMessageSender, stripTeamLine } from '../src/message-sender.js';
 import type { AdvisorConsult } from '../server/codex-advisor.js';
 import { SessionManager, type GatewayEvent } from '../server/manager.js';
 
@@ -28,7 +28,7 @@ function fixture(provider: 'codex' | 'claude', turn: (text: string, o: RunSessio
     : [{ name: 'a', configDir: join(dir, 'a') }]);
   const texts: string[] = [];
   const runSessionFn = (async (o: RunSessionOptions) => {
-    const text = readMessageSender(o.prompt).text;
+    const text = stripTeamLine(readMessageSender(o.prompt).text);
     texts.push(text);
     return turn(text, o, texts.length);
   }) as unknown as typeof import('../src/failover.js').runSession;
