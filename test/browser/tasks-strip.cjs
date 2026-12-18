@@ -162,6 +162,24 @@ const seed = () => [
     await shot(page, 'built-desktop-expanded-dark.png');
   });
 
+  // ---- a blocked task: "waiting on you since", and Unblock by hand ----
+  const blockedSeed = seed(); blockedSeed.find((t) => t.id === 'cd34ef56').blockedSince = iso(30);
+  await run({ width: 1440, height: 900 }, 'light', async (page, st, calls) => {
+    await page.waitForSelector('#tasksBar:not([hidden])');
+    await page.locator('#tasksHead').click(); await page.waitForSelector('#tasksPop:not([hidden])');
+    const want = await page.evaluate((s) => { const d = new Date(s), t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }); return d.toDateString() === new Date().toDateString() ? t : d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' + t; }, st.tasks.find((t) => t.id === 'cd34ef56').blockedSince);
+    assert.ok((await page.locator('.tk-row[data-id="cd34ef56"] .tk-sub').innerText()).includes('waiting on you since ' + want), 'blocked-on-owner row says since when');
+    assert.ok(!(await page.locator('.tk-row[data-id="ef56ab12"]').innerText()).includes('waiting on you'), 'an open row does not');
+    await page.locator('.tk-row[data-id="cd34ef56"] .mini').click();
+    assert.equal(await page.locator('#tasksMenu button').allInnerTexts().then((a) => a.map((s) => s.trim()).join('|')), 'Edit|Mark done|Unblock|Move to top|Remove');
+    await page.locator('#tasksMenu button', { hasText: 'Unblock' }).click();
+    await page.waitForFunction(() => !document.querySelector('#tasksList .tk-row.blocked'));
+    const up = calls.filter((c) => c.path && c.path.endsWith('/update')).pop();
+    assert.equal(up.body.id, 'cd34ef56'); assert.equal(up.body.status, 'open'); assert.equal(up.body.revision, 1);
+    assert.equal(await page.locator('#tasksPop').isHidden(), false, 'the popover stays open');
+    assert.doesNotMatch((await page.locator('#tasksSum').innerText()).replace(/\s+/g, ' '), /blocked/);
+  }, blockedSeed);
+
   // ---- phone ----
   await run({ width: 390, height: 844 }, 'light', async (page) => {
     await page.waitForSelector('#tasksBar:not([hidden])');

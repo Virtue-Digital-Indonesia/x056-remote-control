@@ -751,7 +751,7 @@ window.createRCChat = function (engine, room) {
   // ---- Owner view in every conversation but the Bot's (docs/owner-view-all-contract.md).
   // THE RULE (test/fixtures/owner-view-table.json; server/owner-view.ts is the server's copy). The chat is read in turns:
   // a turn starts at each NON-steered user row. It is an AGENT turn when that row's sender kind is conversation | mcp |
-  // delegate | automation, unless the sender is this very conversation (data-sender-session = its own id: a message_self
+  // delegate | automation | task_check, unless the sender is this very conversation (data-sender-session = its own id: a message_self
   // continuation). Anything else (no sender, autopilot, recap, advisor, unknown) is the owner's.
   //   hidden by default: an agent turn's trigger, tools, notices and replies, unless the trigger carries
   //                      data-for-owner (history `forOwner`, or session_done {forOwner} / owner_view live);
@@ -762,16 +762,18 @@ window.createRCChat = function (engine, room) {
   // Each run of consecutive hidden rows gets ONE real <button class="ov-btn"> before it. The button, the walker, the
   // #chat observer, loadHistory's dedupe and loadOlder all treat it as furniture, never as a row.
   const ov = { show: false, key: '', own: '' };
+  // Owner mode only: the gateway's task list check (sender task_check) is hidden like an agent turn.
+  const OV_AGENT_SENDERS = [...AGENT_SENDERS, 'task_check'];
   const ovIsBtn = n => n.nodeType === 1 && n.classList.contains('ov-btn');
   const ovFurniture = n => n.nodeType !== 1 || ovIsBtn(n) || n.classList.contains('older-bar');
   function ovKind(row) {
     if (row.matches('.qcard,.orphan,.banner.err,.notice[data-question-action],.notice[data-task-line]')) return 'keep';
-    if (row.matches('.msg.user')) return !row.classList.contains('steered') ? 'trigger' : AGENT_SENDERS.includes(senderKindOf(row)) ? 'steer' : 'keep';
+    if (row.matches('.msg.user')) return !row.classList.contains('steered') ? 'trigger' : OV_AGENT_SENDERS.includes(senderKindOf(row)) ? 'steer' : 'keep';
     return 'row';
   }
   function ovTurn(row) {
     const kind = senderKindOf(row), self = row.dataset.senderSession && row.dataset.senderSession === ov.own;
-    return { lead: false, agent: AGENT_SENDERS.includes(kind) && !self, forOwner: row.dataset.forOwner === '1', ex: senderName(row) || 'an agent' };
+    return { lead: false, agent: OV_AGENT_SENDERS.includes(kind) && !self, forOwner: row.dataset.forOwner === '1', ex: senderName(row) || 'an agent' };
   }
   const OV_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
   function ovLabel(rows) {

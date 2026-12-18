@@ -14,7 +14,8 @@ import type { MessageSender } from '../src/message-sender.js';
 import { readState, writeState } from './workspace-store.js';
 import { isQuestionActionRow } from './bot-view.js';
 
-const AGENT_KINDS = new Set(['conversation', 'mcp', 'delegate', 'automation']);
+// `task_check`: the gateway's task list check after an owner reply (hidden like an agent turn; its task lines stay visible).
+const AGENT_KINDS = new Set(['conversation', 'mcp', 'delegate', 'automation', 'task_check']);
 const KEEP = 500;
 
 export type OwnerReason = 'marker' | 'ask';
@@ -62,6 +63,7 @@ export function ownerSenderLabel(sender: MessageSender | undefined): string {
     case 'automation': return 'Scheduled task';
     case 'delegate': return 'Delegates';
     case 'mcp': return 'MCP';
+    case 'task_check': return 'Task list check';
     default: return 'External sender';
   }
 }

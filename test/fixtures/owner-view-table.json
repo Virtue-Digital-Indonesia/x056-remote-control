@@ -597,6 +597,58 @@
     "show",
     "show"
    ]
+  },
+  {
+   "name": "the gateway's task list check after an owner reply is hidden like an agent turn; its task lines show",
+   "rows": [
+    {
+     "role": "user",
+     "text": "u:owner"
+    },
+    {
+     "role": "assistant",
+     "text": "r"
+    },
+    {
+     "role": "user",
+     "text": "u:task_check",
+     "sender": {
+      "kind": "task_check",
+      "messageId": "tc1"
+     }
+    },
+    {
+     "role": "action",
+     "text": "task_update"
+    },
+    {
+     "role": "notice",
+     "messageId": "task:cd34ef56:started:1765800300000",
+     "text": "Task started: Switch sandbox key"
+    },
+    {
+     "role": "assistant",
+     "text": "Moved 1 task."
+    },
+    {
+     "role": "user",
+     "text": "u:owner2"
+    },
+    {
+     "role": "assistant",
+     "text": "r3"
+    }
+   ],
+   "expected": [
+    "show",
+    "show",
+    "hide",
+    "hide",
+    "show",
+    "hide",
+    "show",
+    "show"
+   ]
   }
  ]
 }

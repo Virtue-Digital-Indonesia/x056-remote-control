@@ -33,7 +33,7 @@ import { serverLabel } from './mcp-oauth.js';
 export type NoticeTier = 'urgent' | 'normal' | 'quiet' | 'none';
 /** What a device's settings switch on or off. `needs_you` cannot be turned off. */
 export type NoticeCategory = 'needs_you' | 'finished' | 'automation';
-export type TurnOrigin = 'human' | 'relay' | 'cron' | 'autopilot' | 'advisor' | 'delegate' | 'recap' | 'brief' | 'limit_resume';
+export type TurnOrigin = 'human' | 'relay' | 'cron' | 'autopilot' | 'advisor' | 'delegate' | 'recap' | 'brief' | 'limit_resume' | 'task_check';
 
 export interface Notice {
   tier: NoticeTier;
@@ -98,6 +98,8 @@ export function originOf(sender?: { kind?: string } | null): TurnOrigin {
     case 'bot_event': return 'relay';
     // The gateway carrying the owner's work on after a usage limit.
     case 'limit_resume': return 'limit_resume';
+    // The gateway's task list check after an owner reply: hidden and silent.
+    case 'task_check': return 'task_check';
     default: return 'relay';
   }
 }
@@ -314,7 +316,7 @@ export function noticeFor(kind: string, data: Record<string, unknown>, ctx: Noti
         // session_done is either still pending or owned by something else
         // (a question, autopilot).
         if (kind !== 'conversation_settled' || data.completionPending) return null;
-        if (origin === 'autopilot') return none();
+        if (origin === 'autopilot' || origin === 'task_check') return none();
         // An agent-started turn nobody marked for the owner: no push, no bell, no dot.
         if (data.ownerHidden === true) return none();
         const dur = Number(data.durationMs);
@@ -346,6 +348,8 @@ export function noticeFor(kind: string, data: Record<string, unknown>, ctx: Noti
         return make('normal', 'finished', withPrefix(ctx, `Parked: ${cutWords(String(data.reason), EXCERPT_MAX)}`), id);
       }
       if (status === 'failed') {
+        // A failed task list check is the gateway's own housekeeping: bell only.
+        if (origin === 'task_check') return make('quiet', 'automation', withPrefix(ctx, failureReason(data, ctx.timeZone)), id);
         const tier: NoticeTier = origin === 'advisor' || origin === 'autopilot' ? 'normal' : 'urgent';
         return make(tier, tier === 'urgent' ? 'needs_you' : 'finished', withPrefix(ctx, failureReason(data, ctx.timeZone)), id);
       }

@@ -3480,6 +3480,13 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     return Math.floor(h / 24) + ' d ago';
   }
   function tkClock(iso) { var d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }); }
+  // "HH:MM" today, else the date (and the time) it started waiting.
+  function tkSince(iso) {
+    var d = new Date(iso); if (isNaN(d)) return '';
+    var now = new Date();
+    if (d.toDateString() === now.toDateString()) return tkClock(iso);
+    return d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' + tkClock(iso);
+  }
   function tkMark(status) {
     var m = tkEl('span', 'tm tm-' + (status === 'in_progress' ? 'prog' : status === 'blocked' ? 'blocked' : status === 'done' ? 'done' : 'open'));
     m.setAttribute('role', 'img'); m.setAttribute('aria-label', status === 'in_progress' ? 'In progress' : status === 'blocked' ? 'Blocked' : status === 'done' ? 'Done' : 'Open');
@@ -3544,6 +3551,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     if (t.status === 'in_progress' && t.startedAt) bits.push('started ' + tkClock(t.startedAt));
     if (t.status === 'done' && t.doneAt) bits.push('done ' + tkClock(t.doneAt));
     if (t.addedBy && t.addedBy.label) bits.push('added by ' + t.addedBy.label);
+    if (t.status === 'blocked' && t.needsOwner) { var since = tkSince(t.blockedSince || t.updatedAt); if (since) bits.push('waiting on you since ' + since); }
     var ago = tkAgo(t.status === 'done' && t.doneAt ? t.doneAt : t.createdAt); if (ago) bits.push(ago);
     sub.appendChild(document.createTextNode((t.assignee && bits.length ? ' · ' : '') + bits.join(' · ')));
     if (t.assignee || bits.length) main.appendChild(sub);
@@ -3615,6 +3623,7 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     item('Edit', 'edit', function () { taskState.edit = t.id; taskState.editValue = t.title; renderTasks(); });
     if (t.status === 'done') item('Reopen', 'check', function () { updateTask(t.id, { status: 'open' }); });
     else item('Mark done', 'check', function () { updateTask(t.id, { status: 'done' }); });
+    if (t.status === 'blocked') item('Unblock', 'repeat', function () { updateTask(t.id, { status: 'open' }); });
     item('Move to top', 'up2', function () {
       var min = taskState.tasks.reduce(function (m, x) { return Math.min(m, x.position || 0); }, t.position || 0);
       updateTask(t.id, { position: min - 1 });
@@ -4161,15 +4170,15 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
     var lab = document.createElement('div'); lab.className = 'role';
     lab.textContent = role === 'user' ? 'you' : (provider === 'codex' ? 'chatgpt' : 'claude');
     if (role !== 'user') { var roleName = document.createElement('span'); roleName.className = 'role-name'; roleName.textContent = lab.textContent; lab.textContent = ''; lab.appendChild(roleName); } // the Bot chat names it (rc-chat.js nameBotRow)
-    if (role === 'user' && sender && ['conversation','automation','autopilot','mcp','advisor','delegate','recap','bot_event','bot_brief','limit_resume'].indexOf(sender.kind) >= 0) {
+    if (role === 'user' && sender && ['conversation','automation','autopilot','mcp','advisor','delegate','recap','bot_event','bot_brief','limit_resume','task_check'].indexOf(sender.kind) >= 0) {
       wrap.classList.add('from-sender', 'sender-' + sender.kind);
       if (sender.messageId) { wrap.dataset.messageSourceId = sender.messageId; wrap.dataset.senderMessageId = sender.messageId; }
       if (sender.sessionId) wrap.dataset.senderSession = sender.sessionId; // owner view: a message from the conversation itself is a continuation
       lab.classList.add('message-sender'); lab.textContent = '';
-      lab.appendChild(icon(sender.kind === 'conversation' ? 'fanout' : sender.kind === 'autopilot' ? 'repeat' : sender.kind === 'automation' ? 'alarm' : sender.kind === 'advisor' ? 'sparkles' : sender.kind === 'delegate' ? 'fanout' : sender.kind === 'recap' ? 'results' : sender.kind === 'bot_event' ? 'bell' : sender.kind === 'bot_brief' ? 'sun' : sender.kind === 'limit_resume' ? 'repeat' : 'plug', 'sm'));
+      lab.appendChild(icon(sender.kind === 'conversation' ? 'fanout' : sender.kind === 'autopilot' ? 'repeat' : sender.kind === 'automation' ? 'alarm' : sender.kind === 'advisor' ? 'sparkles' : sender.kind === 'delegate' ? 'fanout' : sender.kind === 'recap' ? 'results' : sender.kind === 'bot_event' ? 'bell' : sender.kind === 'bot_brief' ? 'sun' : sender.kind === 'limit_resume' ? 'repeat' : sender.kind === 'task_check' ? 'tasks' : 'plug', 'sm'));
       var identity = document.createElement('span'), name = document.createElement('strong'), project = document.createElement('small');
-      name.textContent = sender.kind === 'conversation' ? (sender.conversationTitle || 'Another conversation') : sender.kind === 'autopilot' ? 'Autopilot' : sender.kind === 'automation' ? 'Scheduled task' : sender.kind === 'advisor' ? 'Advisor' : sender.kind === 'delegate' ? (sender.conversationTitle || 'Delegates') : sender.kind === 'recap' ? 'Recap requested by the gateway' : sender.kind === 'bot_event' ? ((window.rcChat && window.rcChat.botName ? window.rcChat.botName() : 'Bot') + ' digest') : sender.kind === 'bot_brief' ? 'Morning brief' : sender.kind === 'limit_resume' ? 'Auto-continue' : 'External sender';
-      project.textContent = sender.projectName || (sender.kind === 'conversation' ? 'Project unavailable' : ['automation','autopilot'].indexOf(sender.kind) >= 0 ? 'Automation' : sender.kind === 'advisor' ? 'Review' : sender.kind === 'delegate' ? 'Reports' : sender.kind === 'recap' ? (sender.recap === 'autopilot' ? 'Autopilot finished' : 'Background work finished') : sender.kind === 'bot_event' ? 'Things that need you' : sender.kind === 'bot_brief' ? 'Scheduled by the gateway' : sender.kind === 'limit_resume' ? 'After a usage limit' : 'MCP');
+      name.textContent = sender.kind === 'conversation' ? (sender.conversationTitle || 'Another conversation') : sender.kind === 'autopilot' ? 'Autopilot' : sender.kind === 'automation' ? 'Scheduled task' : sender.kind === 'advisor' ? 'Advisor' : sender.kind === 'delegate' ? (sender.conversationTitle || 'Delegates') : sender.kind === 'recap' ? 'Recap requested by the gateway' : sender.kind === 'bot_event' ? ((window.rcChat && window.rcChat.botName ? window.rcChat.botName() : 'Bot') + ' digest') : sender.kind === 'bot_brief' ? 'Morning brief' : sender.kind === 'limit_resume' ? 'Auto-continue' : sender.kind === 'task_check' ? 'Task list check' : 'External sender';
+      project.textContent = sender.projectName || (sender.kind === 'conversation' ? 'Project unavailable' : ['automation','autopilot'].indexOf(sender.kind) >= 0 ? 'Automation' : sender.kind === 'advisor' ? 'Review' : sender.kind === 'delegate' ? 'Reports' : sender.kind === 'recap' ? (sender.recap === 'autopilot' ? 'Autopilot finished' : 'Background work finished') : sender.kind === 'bot_event' ? 'Things that need you' : sender.kind === 'bot_brief' ? 'Scheduled by the gateway' : sender.kind === 'limit_resume' ? 'After a usage limit' : sender.kind === 'task_check' ? 'After your reply' : 'MCP');
       identity.appendChild(name); identity.appendChild(project);
       // An AI's steer landed INSIDE a running turn, not as a turn of its own.
       if (steered) { var how = document.createElement('small'); how.className = 'steer-tag'; how.textContent = 'Steered into the running turn'; identity.appendChild(how); }
@@ -4188,6 +4197,13 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
       var instructionAt = String(text).indexOf(marker), instruction = instructionAt < 0 ? '' : String(text).slice(instructionAt + marker.length).trim();
       sum.textContent = instruction ? 'Continue task · ' + instruction.replace(/\s+/g, ' ') : 'Continue task';
       sum.title = instruction || 'Autopilot continuation';
+      var full = document.createElement('div'); full.className = 'delegate-digest-body'; full.appendChild(renderMarkdown(text));
+      det.appendChild(sum); det.appendChild(full); content.appendChild(det);
+    }
+    // The gateway's task list check after an owner reply: one line until opened.
+    else if (role === 'user' && sender && sender.kind === 'task_check') {
+      var det = document.createElement('details'); det.className = 'delegate-digest recap-digest';
+      var sum = document.createElement('summary'); sum.textContent = 'Check the tasks that waited on you';
       var full = document.createElement('div'); full.className = 'delegate-digest-body'; full.appendChild(renderMarkdown(text));
       det.appendChild(sum); det.appendChild(full); content.appendChild(det);
     }

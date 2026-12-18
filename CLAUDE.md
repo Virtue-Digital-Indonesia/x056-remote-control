@@ -1340,6 +1340,34 @@ contract `docs/task-list-contract.md`.
   events.jsonl; not for recaps, the Bot or delegates; `X056_TASK_NUDGE=off`.
   (3) `GET /api/tasks/usage?sinceHours=24` measures turns, turns with task
   activity, nudges, per conversation.
+- **Tasks waiting on the owner get moved (2026-12-18, owner: "the needs you
+  sometimes are stuck no updates").** Live, 6 tasks sat `blocked` +
+  `needs_owner` after Efran had answered; one agent wrote his answer into the
+  blocked reason and left it blocked. (A) The per-turn line names them: on an
+  owner turn (origin `human`, card answers and steers that became turns
+  included) `[Task list: N open; K wait on the owner: "<title>" (id x), ...
+  (3 shown, 60 chars, "and M more"). The owner just wrote: ... move it out of
+  blocked now ...]`; on any other turn the usual text plus "K wait on the
+  owner; leave them blocked until the owner answers." (B) **Check turn**
+  (`maybeTaskCheck`, from `onSettled`): an owner turn that started with such
+  tasks (`taskWaits`, recorded in `launch`), settled completed, and left all
+  of them untouched (no `conversation_task_events` row since its start) gets
+  ONE queued turn, sender kind / origin `task_check` ("[Task list check from
+  the gateway] ..."; no task line, no nudge, no hidden-from-owner line).
+  Never after any non-owner turn (so never after a check), never with
+  autopilot armed, a queue item waiting, a recap queued instead, a question
+  asked that turn (no settle), or in the Bot's chat; `X056_TASK_CHECK=off`.
+  Hidden in the owner view like an agent turn (`owner-view.ts` AGENT_KINDS and
+  the panel's `OV_AGENT_SENDERS`; fixture case), notice tier none (quiet if
+  it fails), not human: relay chain, cards and flags untouched, no recap.
+  Logged `task_check` in events.jsonl. (C) `task_update`'s description and
+  (5c) say to move a task out of blocked in the turn the owner answers.
+  (D) Panel: a blocked task's ⋯ menu has Unblock (status open), and a
+  blocked-on-owner row says "waiting on you since HH:MM" (date when not
+  today), from `blockedSince` (listTasks: when it last moved INTO blocked,
+  from its events). (E) `/api/tasks/usage` adds `checks` and `stuck
+  {blockedOnOwnerOver24h, inProgressUntouchedOver24h}` (current, not
+  windowed). Tests: `test/tasks-updates.test.ts`, browser `tasks-strip.cjs`.
 - **Every turn** carries an `[Open tasks]` section inside the
   `[Shared memory reference]` wrapper (after pinned state), even when memory
   is off, so every strip path removes it; max 20 items / 1,500 chars.

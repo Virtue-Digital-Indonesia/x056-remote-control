@@ -30,6 +30,8 @@ export interface Task {
   blockedReason: string | null; needsOwner: boolean; evidence: string | null;
   addedBy: { kind: TaskActorKind; label: string };
   position: number; createdAt: string; updatedAt: string; startedAt: string | null; doneAt: string | null; revision: number;
+  /** listTasks only, for a blocked task: when it last became blocked (from its events; else updatedAt). */
+  blockedSince?: string;
 }
 export type TaskCounts = Record<TaskStatus, number>;
 
@@ -77,10 +79,32 @@ export function taskCounts(stateDir: string, pid: string, sid: string): TaskCoun
 export function listTasks(stateDir: string, pid: string, sid: string): { tasks: Task[]; counts: TaskCounts; updatedAt: string | null } {
   const db = gatewayDb(stateDir);
   const all = (db.prepare('SELECT * FROM conversation_tasks WHERE project_id=? AND session_id=?').all(pid, sid) as Row[]).map(toTask);
+  const blocked = all.filter((t) => t.status === 'blocked');
+  if (blocked.length) {
+    const since = blockedSinceMap(stateDir, pid, sid, blocked.map((t) => t.id));
+    for (const t of blocked) t.blockedSince = since.get(t.id) ?? t.updatedAt;
+  }
   const live = sortTasks(all.filter((t) => !isFinished(t.status)));
   const finished = sortTasks(all.filter((t) => isFinished(t.status))).slice(0, TASK_SHOWN_FINISHED);
   const last = db.prepare('SELECT MAX(at) AS at FROM conversation_task_events WHERE project_id=? AND session_id=?').get(pid, sid) as Row | undefined;
   return { tasks: [...live, ...finished], counts: taskCounts(stateDir, pid, sid), updatedAt: str(last?.at) };
+}
+
+/** For each id: when the task last moved INTO blocked (a blocked -> blocked
+ *  edit of its reason or need keeps the earlier time). */
+export function blockedSinceMap(stateDir: string, pid: string, sid: string, ids: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!ids.length) return out;
+  const rows = gatewayDb(stateDir).prepare(`SELECT task_id, at, detail FROM conversation_task_events WHERE project_id=? AND session_id=? AND task_id IN (${ids.map(() => '?').join(',')}) ORDER BY seq`).all(pid, sid, ...ids) as Row[];
+  for (const r of rows) {
+    const id = String(r.task_id);
+    let d: { from?: unknown; to?: unknown; status?: unknown } = {};
+    try { d = JSON.parse(String(r.detail ?? '{}')) ?? {}; } catch { /* no detail */ }
+    const to = d.to ?? d.status;
+    if (to === 'blocked') { if (d.from !== 'blocked' || !out.has(id)) out.set(id, String(r.at)); }
+    else out.delete(id);
+  }
+  return out;
 }
 
 export function getTask(stateDir: string, pid: string, sid: string, id: string): Task | undefined {
@@ -276,19 +300,56 @@ export function openTasksBlock(stateDir: string, pid: string, sid: string): stri
 // advisor line, this rides in the MESSAGE (never the system prompt, which is
 // process identity) and `stripTeamLine` removes it on read-back.
 
+export interface WaitingTask { id: string; title: string }
+export const TASK_LINE_WAITING_SHOWN = 3;
+
 /** The line for a list with `active` tasks not done or dropped (open, in
- *  progress or blocked). */
-export function taskLineText(active: number): string {
-  return active > 0
-    ? `${TASK_LINE_PREFIX}${active} open. Keep it current: mark a task in_progress when you start it and done when it is done (task_update); add steps you discover (task_add).]`
-    : `${TASK_LINE_PREFIX}empty. If this request takes more than one step, put its steps on the list with task_add before you start, then mark each in_progress and done (task_update) as you go.]`;
+ *  progress or blocked). `waiting` = the tasks blocked with needs_owner;
+ *  `ownerTurn` = the owner started this turn (their message may be the answer
+ *  those tasks wait on). Still ONE line. */
+export function taskLineText(active: number, waiting: WaitingTask[] = [], ownerTurn = false): string {
+  if (active <= 0) return `${TASK_LINE_PREFIX}empty. If this request takes more than one step, put its steps on the list with task_add before you start, then mark each in_progress and done (task_update) as you go.]`;
+  const k = waiting.length;
+  if (k && ownerTurn) {
+    const shown = waiting.slice(0, TASK_LINE_WAITING_SHOWN).map((t) => `"${cut(t.title.replace(/\s+/g, ' ').trim(), 60).replace(/"/g, "'")}" (id ${t.id})`);
+    const more = k > shown.length ? ` and ${k - shown.length} more` : '';
+    return `${TASK_LINE_PREFIX}${active} open; ${k} wait on the owner: ${shown.join(', ')}${more}. The owner just wrote: for each one this message answers, move it out of blocked now (task_update: in_progress, open or done); keep it blocked only if it still waits on them, with its reason updated.]`;
+  }
+  const tail = k ? ` ${k} wait on the owner; leave them blocked until the owner answers.` : '';
+  return `${TASK_LINE_PREFIX}${active} open. Keep it current: mark a task in_progress when you start it and done when it is done (task_update); add steps you discover (task_add).${tail}]`;
+}
+
+/** Tasks blocked with needs_owner, in list order. */
+export function waitingOnOwner(stateDir: string, pid: string, sid: string): WaitingTask[] {
+  const rows = gatewayDb(stateDir).prepare("SELECT id, title FROM conversation_tasks WHERE project_id=? AND session_id=? AND status='blocked' AND needs_owner=1 ORDER BY position, created_at").all(pid, sid) as Row[];
+  return rows.map((r) => ({ id: String(r.id), title: String(r.title) }));
+}
+
+/** Of `ids`, those with a conversation_task_events row at or after `sinceIso`
+ *  (updated, moved or removed during that window). */
+export function tasksTouchedSince(stateDir: string, pid: string, sid: string, ids: string[], sinceIso: string): Set<string> {
+  if (!ids.length) return new Set();
+  const rows = gatewayDb(stateDir).prepare(`SELECT DISTINCT task_id FROM conversation_task_events WHERE project_id=? AND session_id=? AND at >= ? AND task_id IN (${ids.map(() => '?').join(',')})`).all(pid, sid, sinceIso, ...ids) as Row[];
+  return new Set(rows.map((r) => String(r.task_id)));
 }
 
 /** This conversation's per-turn task line; undefined when the store cannot be
  *  read (fail open: the turn goes without it). */
-export function taskTurnLine(stateDir: string, pid: string, sid: string): string | undefined {
+export function taskTurnLine(stateDir: string, pid: string, sid: string, opts: { ownerTurn?: boolean } = {}): string | undefined {
   try {
     const c = taskCounts(stateDir, pid, sid);
-    return taskLineText(c.open + c.in_progress + c.blocked);
+    const active = c.open + c.in_progress + c.blocked;
+    return taskLineText(active, c.blocked ? waitingOnOwner(stateDir, pid, sid) : [], !!opts.ownerTurn);
   } catch { return undefined; }
+}
+
+// ---- the check turn after an owner reply (gateway-enforced) ----
+export const TASK_CHECK_PREFIX = '[Task list check from the gateway] ';
+export function taskCheckText(waiting: WaitingTask[]): string {
+  const list = waiting.map((t) => `${cut(t.title.replace(/\s+/g, ' ').trim(), 80)} (id ${t.id})`).join(', ');
+  return `${TASK_CHECK_PREFIX}The owner replied in the last turn while these tasks were waiting on them: ${list}. For each one the reply answered, move it out of blocked now (task_update). If a task still waits on the owner, keep it blocked and make sure its reason says what you need from them. Then end your turn with one short line; do not start new work.`;
+}
+/** Kill switch: X056_TASK_CHECK=off. */
+export function taskCheckEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return String(env.X056_TASK_CHECK ?? '').toLowerCase() !== 'off';
 }

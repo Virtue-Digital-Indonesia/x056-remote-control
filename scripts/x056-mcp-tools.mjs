@@ -827,7 +827,7 @@ const TASK_TOOLS = [
   ],
   [
     'task_update',
-    'Change a task on YOUR conversation\'s list by id (from task_list): status (open, in_progress, blocked, done, dropped), title, details, assignee, blocked_reason, needs_owner, evidence. evidence is optional: what shows it is done (e.g. tests pass: 48 passed). needs_owner (only with status blocked and a blocked_reason) flags this conversation as "Needs you" for the owner. revision is optional: a stale one is 409 task_stale with the current task. ' + TASK_HELP,
+    'Change a task on YOUR conversation\'s list by id (from task_list): status (open, in_progress, blocked, done, dropped), title, details, assignee, blocked_reason, needs_owner, evidence. evidence is optional: what shows it is done (e.g. tests pass: 48 passed). needs_owner (only with status blocked and a blocked_reason) flags this conversation as "Needs you" for the owner. When the owner answers or unblocks a task, move it out of blocked in that same turn. revision is optional: a stale one is 409 task_stale with the current task. ' + TASK_HELP,
     {
       id: { type: 'string' }, status: { type: 'string', enum: TASK_STATUS }, title: { type: 'string', minLength: 1, maxLength: 200 }, details: { type: 'string', maxLength: 2000 },
       assignee: { type: 'string', maxLength: 80 }, blocked_reason: { type: 'string', maxLength: 300 }, needs_owner: { type: 'boolean' }, evidence: { type: 'string', maxLength: 500, description: 'optional: what shows it is done' }, revision: { type: 'integer', minimum: 1 },

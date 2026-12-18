@@ -152,8 +152,8 @@ describe('GET /api/tasks/usage', () => {
       const u = taskUsage(f.stateDir, convs, 24, now);
       expect(u).toMatchObject({ sinceHours: 24, turns: 3, turnsWithTaskActivity: 2, conversationsWithTasks: 2, nudges: 1 });
       expect(u.byConversation).toEqual([
-        { projectId: 'p1', sessionId: 'x', title: 'X', turns: 2, taskEvents: 2, nudges: 1 },
-        { projectId: 'p1', sessionId: 'y', title: 'Y', turns: 1, taskEvents: 1, nudges: 0 },
+        { projectId: 'p1', sessionId: 'x', title: 'X', turns: 2, taskEvents: 2, nudges: 1, checks: 0 },
+        { projectId: 'p1', sessionId: 'y', title: 'Y', turns: 1, taskEvents: 1, nudges: 0, checks: 0 },
       ]);
       // the route: conversations from the manager, a bad sinceHours refused
       const api = new TasksController(f.mgr, f.stateDir);
