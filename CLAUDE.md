@@ -556,7 +556,27 @@ message per turn over `--input-format stream-json`. A turn now ends at the
   stays. The pool key does not include the flag, so it causes no respawn.
   Also since 2.1.347, `~/.claude` instructions are not loaded when
   `CLAUDE_CONFIG_DIR` is set (checked 2026-12-22: no account relies on them).
-  Not verified against a live CLI.
+- **The aliases are pinned (2026-12-22).** `CLAUDE_ALIAS_PINS` (src/turn.ts,
+  through `claudeSpawnEnv`) sets `ANTHROPIC_DEFAULT_OPUS_MODEL` /
+  `ANTHROPIC_DEFAULT_SONNET_MODEL` on every Claude process. Chat 88e2fe1d had
+  "Opus 5.6" selected and ran `claude-opus-5-5`: the CLI resolved `opus` to
+  5.5 for that whole process, a new worker included. It was the first process
+  on account n after the CLI update; later ones on n got 5.6. The cause is
+  UNKNOWN: about 20 scratch runs (old cached flags, account switch, expired
+  token, fast mode) all gave 5.6. Env only (not identity), a full id still
+  runs as asked, an explicit env value wins. **A new Opus or Sonnet: bump the
+  pins with the panel labels** (`test/claude-model-pins.test.ts` fails if they
+  differ). A continued OLD subagent keeps the model it was started on, so 5.5
+  there is normal. To see what was really asked for, read `params.model` on
+  the transcript's `api-request` rows.
+- **Boot must stay quick: the recovery report is indexed (2026-12-22).**
+  `projectSpacesRecoveryReport` runs in the `SessionManager` constructor,
+  before the server listens. It scanned every memory source version once per
+  source; at 94k sources that held the gateway down for 12 minutes (10:28 to
+  10:40 WIB), and cron jobs due in the gap were skipped, one-offs included
+  (`CronScheduler` never catches up). Lookups are Maps/Sets now: 19.5 s on a
+  copy of the live data under heavy load, same output. Never add a per-row
+  scan there.
 - Bounded: `X056_PERSISTENT_TTL_MS` (30 min without output) and
   `X056_PERSISTENT_MAX` (6 live; was 4, below the number of conversations
   actually in play). Eviction skips anything still **working** and never the

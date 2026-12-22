@@ -232,18 +232,25 @@ export function projectSpacesRecoveryReport(state: string) {
       Object.assign(counts,{memories:notes.length,sources:sources.length,sourceVersions:versions.length,documents:documents.length,extractionJobs:jobs.length,passages:passages.length,grants:grants.length,turnReferences:refs.length,contexts:contexts.length});
       const issue=(store:string,id:string,reason:string)=>issues.push({store,id,reason});
       const ownerValid=(o:any)=>!!o&&(o.kind==='space'?spaces.spaces.some(s=>s.id===o.id):o.kind==='execution'&&ids.has(o.id));
-      const sourceVersion=(id:string,version:string)=>versions.some(s=>s.id===id&&(s.versionId||s.hash)===version);
-      const noteVersion=(id:string,version:string)=>rows('memory_revisions').some(r=>r.id===id&&String(r.revision)===version);
+      // Indexed, never scanned per lookup: this runs synchronously at boot,
+      // before the server listens. With 94k sources the scans were 4.4 billion
+      // steps and held the gateway down for 12 minutes (2026-12-22).
+      const index=(pairs:Iterable<[unknown,unknown]>)=>{const m=new Map<unknown,Set<unknown>>();for(const [id,v] of pairs){const set=m.get(id);if(set)set.add(v);else m.set(id,new Set([v]));}return m;};
+      const versionIndex=index(versions.map(s=>[s.id,s.versionId||s.hash]));
+      const sourceVersion=(id:string,version:string)=>!!versionIndex.get(id)?.has(version);
+      let revisionIndex:Map<unknown,Set<unknown>>|undefined;
+      const noteVersion=(id:string,version:string)=>!!(revisionIndex??=index(table(memory,'memory_revisions')?memory.prepare('SELECT id,revision FROM memory_revisions').all().map(r=>[r.id,String(r.revision)]):[])).get(id)?.has(version);
+      const noteIds=new Set(notes.map(e=>e.id)),sourceIds=new Set(sources.map(e=>e.id));
       const selectionValid=(s:any)=>s?.kind==='source'?sourceVersion(s.id,s.version):s?.kind==='entry'&&noteVersion(s.id,s.version);
       const fileValid=(f:any)=>{if(!fileCatalog||!f)return false;const alias=table(fileCatalog,'file_owner_aliases')?fileCatalog.prepare('SELECT ownerId FROM file_owner_aliases WHERE legacyOwnerId=? AND fileId=?').get(f.ownerId,f.fileId):undefined;return !!fileCatalog.prepare('SELECT v.id FROM versions v JOIN files f ON f.id=v.fileId WHERE f.id=? AND v.id=? AND f.chatId=?').get(f.fileId,f.versionId,alias?.ownerId||f.ownerId);};
       for(const e of notes)if((e.projectId&&!ids.has(e.projectId))||(e.spaceId&&!spaces.spaces.some(s=>s.id===e.spaceId))||(e.sharedProjectIds||[]).some((id:string)=>!ids.has(id)))issue('memory',e.id,'Owning or shared Project unavailable');
-      for(const o of rows('memory_owners'))if(!ownerValid({kind:o.owner_kind,id:o.owner_id})||!(o.subject_kind==='entry'?notes:sources).some(e=>e.id===o.subject_id))issue('memory',String(o.subject_id),'Reviewed ownership mapping unavailable');
+      for(const o of rows('memory_owners'))if(!ownerValid({kind:o.owner_kind,id:o.owner_id})||!(o.subject_kind==='entry'?noteIds:sourceIds).has(o.subject_id))issue('memory',String(o.subject_id),'Reviewed ownership mapping unavailable');
       for(const source of sources){if(!sourceVersion(source.id,source.versionId||source.hash))issue('sources',source.id,'Active source version unavailable');if(source.spaceId&&!spaces.spaces.some(s=>s.id===source.spaceId)||source.projectId&&!ids.has(source.projectId))issue('sources',source.id,'Source owner unavailable');}
       for(const source of versions)if(source.document&&!fileValid(source.document.file))issue('sources',source.id,'Cited original file version unavailable');
       for(const doc of documents){if(!ownerValid(doc.owner)||!fileValid(doc.file))issue('documents',doc.id,'Document owner or original unavailable');if(!jobs.some(j=>j.id===doc.jobId&&j.sourceId===doc.id))issue('documents',doc.id,'Current extraction job unavailable');if(doc.activeVersionId&&!sourceVersion(doc.id,doc.activeVersionId))issue('documents',doc.id,'Active indexed version unavailable');}
       for(const job of jobs){if(!documents.some(d=>d.id===job.sourceId)||!fileValid(job.file))issue('extraction',job.id,'Extraction source or saved version unavailable');if(['queued','processing'].includes(job.state)&&!documents.some(d=>d.id===job.sourceId&&d.jobId===job.id&&d.generation===job.generation&&!d.excluded))issue('extraction',job.id,'Active worker generation is stale');}
       for(const passage of passages)if(!sourceVersion(passage.sourceId,passage.versionId)||!passage.locator||!passage.text?.trim())issue('passages',passage.id,'Passage version, locator or text unavailable');
-      for(const grant of grants)if(!ownerValid(grant.owner)||!ownerValid(grant.recipient)||!(grant.subject.kind==='entry'?notes:sources).some(s=>s.id===grant.subject.id))issue('grants',grant.id,'Grant owner, recipient or subject unavailable');
+      for(const grant of grants)if(!ownerValid(grant.owner)||!ownerValid(grant.recipient)||!(grant.subject.kind==='entry'?noteIds:sourceIds).has(grant.subject.id))issue('grants',grant.id,'Grant owner, recipient or subject unavailable');
       for(const set of refs){if(!checkSession(set.projectId,set.sessionId))issue('references',set.requestId,'Reference execution unavailable');for(const selection of set.selections)if(!selectionValid(selection)||selection.grantId&&!grants.some(g=>g.id===selection.grantId))issue('references',set.requestId,'Pinned revision or retained grant unavailable');}
       const checkSnapshot=(snapshot:any,id:string)=>{for(const p of snapshot?.passages||[])if(!passages.some(r=>r.id===p.id&&r.sourceId===p.sourceId&&r.versionId===p.versionId)&&!sourceVersion(p.sourceId,p.versionId))issue('contexts',id,'Cited passage history unavailable');for(const g of snapshot?.grants||[])if(!grants.some(row=>row.id===g.id))issue('contexts',id,'Retained sharing dependency unavailable');};
       for(const context of contexts)checkSnapshot(context,context.id);
