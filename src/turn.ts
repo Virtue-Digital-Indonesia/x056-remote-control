@@ -217,8 +217,24 @@ export function disallowedToolsArgs(list: string[] | undefined): string[] {
  */
 export const CLAUDE_ACCOUNT_DIALOG_ENV = 'CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG';
 
+/**
+ * What the `opus` and `sonnet` aliases mean on every Claude process the gateway
+ * starts. The CLI resolves an alias itself, and one process on CLI 2.1.354 (the
+ * first on its account after the update, 2026-12-22) resolved `opus` to
+ * claude-opus-5-5 for its whole life, workers included, while the panel said
+ * Opus 5.6. The cause was not reproduced; these are the CLI's documented
+ * variables for pinning an alias, and they reach subagents and `--advisor` too.
+ * A full id (`claude-opus-5-5`) is not an alias and still runs as asked. ENV
+ * only, so process identity is unchanged; an explicit value in `base` wins.
+ * Bump these with the panel's labels (test/claude-model-pins.test.ts).
+ */
+export const CLAUDE_ALIAS_PINS = {
+  ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-6',
+  ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-5-6',
+} as const;
+
 export function claudeSpawnEnv(configDir: string, base: NodeJS.ProcessEnv = process.env, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
-  return { [CLAUDE_ACCOUNT_DIALOG_ENV]: '1', ...base, ...extra, CLAUDE_CONFIG_DIR: configDir };
+  return { [CLAUDE_ACCOUNT_DIALOG_ENV]: '1', ...CLAUDE_ALIAS_PINS, ...base, ...extra, CLAUDE_CONFIG_DIR: configDir };
 }
 
 /**
