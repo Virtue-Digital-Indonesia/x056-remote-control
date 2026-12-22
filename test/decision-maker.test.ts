@@ -233,6 +233,15 @@ describe('Jev policy', () => {
     expect(CLAUDE_DEFAULT_EFFORT['claude-haiku-5-5']).toBe('medium');
   });
 
+  it('knows Opus 5.6 and Sonnet 5.6 (CLI 2.1.354 aliases) default to medium, and keeps 5.5 pins at medium', () => {
+    expect(CLAUDE_DEFAULT_EFFORT.opus).toBe('medium');
+    expect(CLAUDE_DEFAULT_EFFORT.sonnet).toBe('medium');
+    expect(CLAUDE_DEFAULT_EFFORT['claude-opus-5-6']).toBe('medium');
+    expect(CLAUDE_DEFAULT_EFFORT['claude-sonnet-5-6']).toBe('medium');
+    expect(CLAUDE_DEFAULT_EFFORT['claude-opus-5-5']).toBe('medium');
+    expect(CLAUDE_DEFAULT_EFFORT['claude-sonnet-5-5']).toBe('medium');
+  });
+
   it('knows the fable alias is Fable 5.2 (medium default) and keeps Fable 5.1 at high', () => {
     expect(CLAUDE_DEFAULT_EFFORT.fable).toBe('medium');
     expect(CLAUDE_DEFAULT_EFFORT['claude-fable-5-2']).toBe('medium');

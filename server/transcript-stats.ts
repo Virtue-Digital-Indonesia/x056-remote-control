@@ -84,12 +84,13 @@ interface CacheEntry extends TranscriptStats {
  * unknown model is priced at null rather than guessed, so a new model shows its
  * tokens and no invented number.
  */
-// Current Standard short-context text rates verified 2026-10-08, not historical bills.
+// Current Standard short-context text rates verified 2026-10-08 (Opus 5.6 and
+// Sonnet 5.6 added 2026-12-22), not historical bills.
 // Exact model/version matching avoids
 // silently applying an old family's rate to a future model.
 // https://developers.openai.com/api/docs/models
 // https://platform.claude.com/docs/en/about-claude/pricing
-export const PRICE_DATE = '2026-10-08';
+export const PRICE_DATE = '2026-12-22';
 const PRICES: Record<string, { in: number; out: number; cached?: number }> = {
   // Verified 2026-12-14 (Standard, short context), same as GPT-6.2 Astra.
   // https://developers.openai.com/api/docs/models/gpt-6.3-astra
@@ -115,12 +116,18 @@ const PRICES: Record<string, { in: number; out: number; cached?: number }> = {
   // Fable 5.2 (CLI 2.1.321+ `fable`): 5-min cache write 10 = 1.25x input, as assumed below.
   'claude-fable-5-2': { in: 8, out: 40, cached: 0.2 },
   ...Object.fromEntries(['fable-5-1','mythos-5-1','fable-5','mythos-5'].map(m => ['claude-'+m, { in: 10, out: 50, cached: m.endsWith('-1') ? 0.25 : 1 }])),
+  // Opus 5.6 (CLI 2.1.354+ `opus`), verified 2026-12-22: cache write (5 min) 5 = 1.25x input.
+  // https://platform.claude.com/docs/en/about-claude/pricing
+  'claude-opus-5-6': { in: 4, out: 20, cached: 0.2 },
   'claude-opus-5-5': { in: 4, out: 20, cached: 0.2 },
   ...Object.fromEntries(['opus-5','opus-4-8','opus-4-7','opus-4-6','opus-4-5'].map(m => ['claude-'+m, { in: 5, out: 25 }])),
   ...Object.fromEntries(['opus-4-1','opus-4'].map(m => ['claude-'+m, { in: 15, out: 75 }])),
   'claude-sonnet-5': { in: 2, out: 10 },
   // Current cache-read rate after the 2026-10-07 reduction from $0.20/MTok.
   'claude-sonnet-5-5': { in: 2, out: 10, cached: 0.1 },
+  // Sonnet 5.6 (CLI 2.1.354+ `sonnet`), verified 2026-12-22: cache write (5 min) 2.5 = 1.25x input.
+  // https://platform.claude.com/docs/en/about-claude/pricing
+  'claude-sonnet-5-6': { in: 2, out: 10, cached: 0.1 },
   ...Object.fromEntries(['sonnet-4-6','sonnet-4-5','sonnet-4'].map(m => ['claude-'+m, { in: 3, out: 15 }])),
   // Haiku 5.5 (CLI 2.1.293+): cache writes 0.125 = 1.25x input, as assumed below.
   'claude-haiku-5-5': { in: 0.1, out: 0.5, cached: 0.01 },

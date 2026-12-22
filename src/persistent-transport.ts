@@ -2,7 +2,7 @@ import type { ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import type { RawEvent } from './types.js';
 import { partialMessagesEnabled, permissionPromptsArgs } from './stream-delta.js';
-import { claudeSpawnEnv, disallowedToolsArgs, isKeepAliveEvent, normalizeDisallowedTools, type TurnOptions } from './turn.js';
+import { accountSwitchArgs, claudeSpawnEnv, disallowedToolsArgs, isKeepAliveEvent, normalizeDisallowedTools, type TurnOptions } from './turn.js';
 
 /**
  * The wire-format-specific half of a persistent session.
@@ -117,6 +117,7 @@ export class ClaudeTransport implements Transport {
       ...(o.effort ? ['--effort', o.effort] : []),
       ...(o.advisor ? ['--advisor', o.advisor] : []),
       ...(o.subagents ? ['--agents', o.subagents] : []),
+      ...accountSwitchArgs(o.mode),
       // Variadic: must be followed by a `--flag` (the session flag below).
       ...disallowedToolsArgs(o.disallowedTools),
       ...(o.mode === 'new' ? ['--session-id', o.sessionId] : ['--resume', o.sessionId]),

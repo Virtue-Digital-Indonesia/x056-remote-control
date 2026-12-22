@@ -964,7 +964,7 @@
   function pct(c) { return c == null ? '' : Math.round(c * 100) + '%'; }
   function cap(s) { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); }
   function one(s, n) { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
-  /** "claude-opus-5-5" -> "Opus 5.5", "opus" -> "Opus", "gpt-6-astra" -> "GPT-6 Astra". */
+  /** "claude-opus-5-6" -> "Opus 5.6", "opus" -> "Opus", "gpt-6-astra" -> "GPT-6 Astra". */
   function modelName(m) {
     if (!m) return '';
     m = String(m).replace(/\[.*\]$/, '');

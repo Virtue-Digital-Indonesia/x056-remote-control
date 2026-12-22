@@ -19,9 +19,10 @@ const base=process.argv[2]||'http://127.0.0.1:8795';
     await page.locator('#prompt').waitFor();
     await page.locator('#model').waitFor({ state: 'attached' }); // hidden behind the model · effort popover
     await page.waitForFunction(()=>document.querySelector('#model')?.value==='opus');
-    assert.equal((await page.locator('#model option[value="opus"]').textContent()).trim(),'Opus 5.5');
+    assert.equal((await page.locator('#model option[value="opus"]').textContent()).trim(),'Opus 5.6');
+    assert.equal((await page.locator('#model option[value="sonnet"]').textContent()).trim(),'Sonnet 5.6');
     await page.reload();await page.waitForFunction(()=>document.querySelector('#model')?.value==='opus');
     assert.deepEqual(errors,[]);
-    console.log('PASS old Opus pin saves as current alias, selector labels Opus 5.5, and direct-link refresh keeps it');
+    console.log('PASS old Opus pin saves as current alias, selector labels Opus 5.6 and Sonnet 5.6, and direct-link refresh keeps it');
   }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

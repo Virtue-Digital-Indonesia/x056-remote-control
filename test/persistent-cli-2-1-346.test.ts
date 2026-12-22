@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { PersistentTurns } from '../src/persistent.js';
 import { ClaudeTransport } from '../src/persistent-transport.js';
 import { CodexTransport } from '../src/persistent-codex.js';
-import { CLAUDE_ACCOUNT_DIALOG_ENV, claudeSpawnEnv, isKeepAliveLine, startTurn, type TurnOptions } from '../src/turn.js';
+import { CLAUDE_ACCOUNT_DIALOG_ENV, accountSwitchArgs, claudeSpawnEnv, oneShotClaudeArgs, isKeepAliveLine, startTurn, type TurnOptions } from '../src/turn.js';
 
 /** Claude Code 2.1.333 (keep_alive lines) and 2.1.341 (account-switch dialog). */
 
@@ -46,7 +46,7 @@ describe('account switch (CLI 2.1.341): every Claude spawn may continue another 
       const spec = t.spawnSpec(turn({ mode: 'resume' }));
       expect(spec.env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG).toBe('1');
       expect(spec.env.CLAUDE_CONFIG_DIR).toBe('/cfg/a');
-      expect(spec.args.join(' ')).not.toMatch(/allow-account-switch|ACCOUNT_DIALOG/);
+      expect(spec.args.join(' ')).not.toMatch(/ACCOUNT_DIALOG/);
       expect(t.identity(turn())).not.toMatch(/ACCOUNT_DIALOG/);
     });
   });
@@ -73,6 +73,41 @@ describe('account switch (CLI 2.1.341): every Claude spawn may continue another 
       expect(await h.done).toMatchObject({ code: 0 });
       expect(events).toEqual([{ type: 'result', result: '1' }]);
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe('--allow-account-switch (CLI 2.1.347+): on a resume only, with a kill switch', () => {
+  const withSwitch = <T>(v: string | undefined, fn: () => T): T => {
+    const saved = process.env.X056_ALLOW_ACCOUNT_SWITCH;
+    if (v === undefined) delete process.env.X056_ALLOW_ACCOUNT_SWITCH; else process.env.X056_ALLOW_ACCOUNT_SWITCH = v;
+    try { return fn(); } finally { if (saved === undefined) delete process.env.X056_ALLOW_ACCOUNT_SWITCH; else process.env.X056_ALLOW_ACCOUNT_SWITCH = saved; }
+  };
+
+  it('persistent transport: present with --resume, absent with --session-id', () => {
+    withSwitch(undefined, () => {
+      const t = new ClaudeTransport();
+      const r = t.spawnSpec(turn({ mode: 'resume' })).args;
+      expect(r).toContain('--allow-account-switch');
+      expect(r.slice(-2)).toEqual(['--resume', 's1']);
+      expect(t.spawnSpec(turn({ mode: 'new' })).args).not.toContain('--allow-account-switch');
+      expect(t.identity(turn({ mode: 'resume' }))).toBe(t.identity(turn({ mode: 'new' })));
+    });
+  });
+
+  it('one-shot: present with --resume, absent with --session-id', () => {
+    const r = oneShotClaudeArgs(turn({ mode: 'resume' }), {});
+    expect(r).toContain('--allow-account-switch');
+    expect(r.slice(-4)).toEqual(['--resume', 's1', '--', 'hello']);
+    expect(oneShotClaudeArgs(turn({ mode: 'new' }), {})).not.toContain('--allow-account-switch');
+  });
+
+  it('X056_ALLOW_ACCOUNT_SWITCH=off omits it on both paths', () => {
+    expect(accountSwitchArgs('resume', { X056_ALLOW_ACCOUNT_SWITCH: 'off' })).toEqual([]);
+    expect(oneShotClaudeArgs(turn({ mode: 'resume' }), { X056_ALLOW_ACCOUNT_SWITCH: 'OFF' })).not.toContain('--allow-account-switch');
+    withSwitch('off', () => {
+      expect(new ClaudeTransport().spawnSpec(turn({ mode: 'resume' })).args).not.toContain('--allow-account-switch');
+    });
+    expect(accountSwitchArgs('resume', {})).toEqual(['--allow-account-switch']);
   });
 });
 

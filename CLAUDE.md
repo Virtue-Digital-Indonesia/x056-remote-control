@@ -541,6 +541,22 @@ message per turn over `--input-format stream-json`. A turn now ends at the
   the variable through `claudeSpawnEnv` (src/turn.ts) and the Dockerfile ENV.
   Env only, never argv: argv is process identity. Neither was verified
   against a live CLI.
+- **Claude Code 2.1.354: Opus 5.6 + Sonnet 5.6 (2026-12-22).** The aliases
+  moved: `opus` = Opus 5.6 (`claude-opus-5-6`), `sonnet` = Sonnet 5.6
+  (`claude-sonnet-5-6`); `haiku` = Haiku 5.5, `fable` = Fable 5.2. Both new
+  models: 1M context, default effort medium, low..max. The panel and iOS
+  label them "Opus 5.6" / "Sonnet 5.6" (values stay the aliases); a saved
+  full id `claude-opus-5-5` / `claude-sonnet-5-5` is NOT remapped and keeps
+  running 5.5. Priced in `transcript-stats.ts`; `CLAUDE_DEFAULT_EFFORT` knows
+  both. The advisor rule (Fable main -> `fable`, else `opus`) still holds,
+  since `opus` is now Opus 5.6. CLI 2.1.347+ shows the account-switch prompt
+  in more cases, so a RESUME now also carries `--allow-account-switch` in
+  argv (`accountSwitchArgs`, src/turn.ts; both Claude paths; never on
+  `--session-id`; kill switch `X056_ALLOW_ACCOUNT_SWITCH=off`); the env var
+  stays. The pool key does not include the flag, so it causes no respawn.
+  Also since 2.1.347, `~/.claude` instructions are not loaded when
+  `CLAUDE_CONFIG_DIR` is set (checked 2026-12-22: no account relies on them).
+  Not verified against a live CLI.
 - Bounded: `X056_PERSISTENT_TTL_MS` (30 min without output) and
   `X056_PERSISTENT_MAX` (6 live; was 4, below the number of conversations
   actually in play). Eviction skips anything still **working** and never the

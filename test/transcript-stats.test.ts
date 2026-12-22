@@ -136,6 +136,18 @@ describe('cost estimation', () => {
     expect(c.unpriced).toEqual([]);
   });
 
+  it('prices Opus 5.6 and Sonnet 5.6 across all token categories (2026-12-22 rates)', () => {
+    const all = { input: 1e6, output: 1e6, cacheRead: 1e6, cacheWrite: 1e6 };
+    // Opus 5.6: 4 + 20 + 0.20 + 5 (cache write 1.25x input).
+    const opus = estimateCost(usage({ 'claude-opus-5-6': all }));
+    expect(opus.usd).toBeCloseTo(29.2);
+    expect(opus.unpriced).toEqual([]);
+    // Sonnet 5.6: 2 + 10 + 0.10 + 2.50.
+    const sonnet = estimateCost(usage({ 'claude-sonnet-5-6': all }));
+    expect(sonnet.usd).toBeCloseTo(14.6);
+    expect(sonnet.unpriced).toEqual([]);
+  });
+
   it('prices Haiku 5.5 at its base rates, and its long-prompt tier above 100K', () => {
     const all = { input: 1e6, output: 1e6, cacheRead: 1e6, cacheWrite: 1e6 };
     expect(estimateCost(usage({ 'claude-haiku-5-5': all })).usd).toBeCloseTo(0.735);

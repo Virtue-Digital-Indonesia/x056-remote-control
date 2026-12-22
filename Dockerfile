@@ -11,7 +11,7 @@ ENV CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
 # claude-code is pinned so a rebuild actually re-runs this (otherwise Docker
 # reuses the cached layer and the CLI silently stays stale); bump it to pick up
 # new models (e.g. Claude Opus 5) and fixes.
-RUN npm install -g @anthropic-ai/claude-code@2.1.346 @openai/codex@0.177.4 playwright \
+RUN npm install -g @anthropic-ai/claude-code@2.1.354 @openai/codex@0.177.4 playwright \
  && apt-get update && apt-get install -y --no-install-recommends ripgrep curl openssh-client \
  && npx playwright install --with-deps chromium \
  && chmod -R a+rX /ms-playwright \

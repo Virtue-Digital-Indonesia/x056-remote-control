@@ -29,10 +29,12 @@ export const CLAUDE_CANDIDATES: JevCandidate[] = [
 /**
  * What Claude Code runs with when no --effort is given (docs, model-config:
  * "high on every model that supports effort, except that Opus 5.5 and Sonnet
- * 5.5 default to medium"; Fable 5.2 is documented as medium too). Aliases as
- * they resolve here, checked against real transcripts: opus -> claude-opus-5-5,
- * sonnet -> claude-sonnet-5-5 (it was claude-sonnet-5 until Sonnet 5.5; 427 live
- * entries by 2026-10-09), fable -> claude-fable-5-2 (since CLI 2.1.321; it was
+ * 5.5 default to medium"; Fable 5.2 is documented as medium too, and so are
+ * Opus 5.6 and Sonnet 5.6, 2026-12-22). Aliases as they resolve here: since
+ * CLI 2.1.354 (docs, not yet seen in a transcript) opus -> claude-opus-5-6 and
+ * sonnet -> claude-sonnet-5-6; before that, checked against real transcripts,
+ * opus -> claude-opus-5-5, sonnet -> claude-sonnet-5-5 (it was claude-sonnet-5
+ * until Sonnet 5.5; 427 live entries by 2026-10-09), fable -> claude-fable-5-2 (since CLI 2.1.321; it was
  * claude-fable-5-1, whose default is high), haiku -> claude-haiku-5-5 (since CLI 2.1.293; medium
  * default, low..max -- Haiku 4.5 took no effort at all).
  */
@@ -42,7 +44,7 @@ export const CLAUDE_CANDIDATES: JevCandidate[] = [
 export const AUTO_MODEL: Record<'claude' | 'codex', string> = { claude: 'sonnet', codex: 'gpt-6.1-terra' };
 
 export const CLAUDE_DEFAULT_EFFORT: Record<string, string> = {
-  opus: 'medium', 'claude-opus-5-5': 'medium', sonnet: 'medium', 'claude-sonnet-5-5': 'medium', 'claude-sonnet-5': 'high', fable: 'medium', 'claude-fable-5-2': 'medium', 'claude-fable-5-1': 'high',
+  opus: 'medium', 'claude-opus-5-6': 'medium', 'claude-opus-5-5': 'medium', sonnet: 'medium', 'claude-sonnet-5-6': 'medium', 'claude-sonnet-5-5': 'medium', 'claude-sonnet-5': 'high', fable: 'medium', 'claude-fable-5-2': 'medium', 'claude-fable-5-1': 'high',
   haiku: 'medium', 'claude-haiku-5-5': 'medium',
 };
 

@@ -221,6 +221,24 @@ export function claudeSpawnEnv(configDir: string, base: NodeJS.ProcessEnv = proc
   return { [CLAUDE_ACCOUNT_DIALOG_ENV]: '1', ...base, ...extra, CLAUDE_CONFIG_DIR: configDir };
 }
 
+/**
+ * `--allow-account-switch` on a RESUME only (2026-12-22). CLI 2.1.347+ shows
+ * the account-switch prompt in more cases, and this flag (since 2.1.341) is
+ * the documented `-p` override; the env above stays as a second guard. A new
+ * session (`--session-id`) has nothing to switch from, so it never gets it.
+ * Kill switch: `X056_ALLOW_ACCOUNT_SWITCH=off`.
+ *
+ * argv is what a persistent process was spawned with, and the pool key
+ * (`ClaudeTransport.identity`) does NOT include this flag or the mode, so it
+ * never causes a respawn by itself: a process spawned before this change just
+ * runs without it until its next respawn (a deploy restarts all of them).
+ */
+export function accountSwitchArgs(mode: TurnOptions['mode'], env: NodeJS.ProcessEnv = process.env): string[] {
+  if (mode !== 'resume') return [];
+  if ((env.X056_ALLOW_ACCOUNT_SWITCH ?? '').trim().toLowerCase() === 'off') return [];
+  return ['--allow-account-switch'];
+}
+
 export function oneShotClaudeArgs(opts: TurnOptions, env: NodeJS.ProcessEnv = process.env): string[] {
   return [
     '-p',
@@ -236,6 +254,7 @@ export function oneShotClaudeArgs(opts: TurnOptions, env: NodeJS.ProcessEnv = pr
     ...(opts.effort ? ['--effort', opts.effort] : []),
     ...(opts.advisor ? ['--advisor', opts.advisor] : []),
     ...(opts.subagents ? ['--agents', opts.subagents] : []),
+    ...accountSwitchArgs(opts.mode, env),
     // Variadic: must be followed by a `--flag` (the session flag below).
     ...disallowedToolsArgs(opts.disallowedTools),
     ...(opts.mode === 'new' ? ['--session-id', opts.sessionId] : ['--resume', opts.sessionId]),

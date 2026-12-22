@@ -157,7 +157,12 @@ describe('GET /api/tasks/usage', () => {
       ]);
       // the route: conversations from the manager, a bad sinceHours refused
       const api = new TasksController(f.mgr, f.stateDir);
-      const r = api.usage({ sinceHours: '24' });
+      // The route reads the real clock: pin it to the fixture's `now`, or the
+      // test breaks once that date is more than 24 h in the past.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(now);
+      let r;
+      try { r = api.usage({ sinceHours: '24' }); } finally { vi.useRealTimers(); }
       expect(r.byConversation.map((c) => c.sessionId).sort()).toEqual(['x', 'y']);
       expect(() => api.usage({ sinceHours: 'nope' })).toThrow();
     }

@@ -16,8 +16,8 @@ enum ModelCatalog {
     static let claudeModels: [Option] = [
         Option(value: "", label: "Auto (Sonnet)"),
         Option(value: "fable", label: "Fable 5.2"),
-        Option(value: "opus", label: "Opus 5.5"),
-        Option(value: "sonnet", label: "Sonnet"),
+        Option(value: "opus", label: "Opus 5.6"),
+        Option(value: "sonnet", label: "Sonnet 5.6"),
         Option(value: "haiku", label: "Haiku"),
     ]
 
