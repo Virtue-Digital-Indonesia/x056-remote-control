@@ -2422,6 +2422,14 @@ from a manifest he approves, and log every run. Contract with as-built notes:
   `runs/<id>.json` receipts; `storage_sweep` in `events.jsonl`; a quiet
   `storage_manifest` notice at >= 1 GiB approvable. Panel: Settings > Storage.
   Routes under `/api/storage` (`POST sweep` defaults to a dry run).
+- **Walk limit + Go trim (2026-12-23)**: from 28 Nov the nightly run found
+  nothing (24 of 25 nights): the workspace passed the 400,000-directory walk
+  limit, which dropped the WHOLE plan. A too-big root now costs only what was
+  not reached; caches and docker are planned first; protected trees are not
+  walked. `runs.jsonl` with `items: 0, truncated: true` is the sign to look
+  for. The container's Go build cache is also trimmed every 3 h (entries
+  unused for 6 h, `trimGoCache`, `storage_go_trim` in events.jsonl), since
+  `go clean -cache` needs a moment with no Go process.
 - A host-side cleaner exists too (`disk-guard` in the valbox crontab prunes
   dind images/build cache daily), so dind AUTO is kept minimal.
 

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   StorageApprovers, StorageSweeper, approvalPurpose, DEFAULT_PROTECTED_PATHS, manifestDigest, readOnlyCommand, parseSize, dockerTime,
-  CACHE_VOLUME_HINT, defaultRunner, devTreeRoot, freeByFilesystem, listMounts, listProcesses, regenerablePath, sweepScheduleEnabled,
+  CACHE_VOLUME_HINT, defaultRunner, devTreeRoot, freeByFilesystem, GO_TRIM, listMounts, listProcesses, regenerablePath, sweepScheduleEnabled,
   type CmdResult, type LiveProcess, type Manifest, type RunRecord, type StorageSweeperOptions,
 } from '../server/storage-sweeper.js';
 import { StorageController, refuseAgentCaller } from '../server/storage.controller.js';
@@ -1139,4 +1139,107 @@ describe('reclaimedBytes counts each filesystem once (2026-10-28)', () => {
     const delta = keys.reduce((n, k) => n + (rec.df.after[k] - rec.df.before[k]), 0);
     expect(rec.reclaimedBytes).toBe(Math.max(0, delta));
   });
+});
+
+describe('a workspace too big to walk, and the Go cache (2026-12-23)', () => {
+  /** `n` directories under `dir`: more than the test's walk limit. */
+  const pad = (dir: string, n: number) => { for (let i = 0; i < n; i++) mkdirSync(join(dir, `d${i}`), { recursive: true }); };
+  const run = (() => { const base = defaultRunner(); return (cmd: string, args: string[], o?: Parameters<typeof base>[2]) => (['pnpm', 'go', 'npm'].includes(cmd) ? Promise.resolve({ code: 0, stdout: '', stderr: '' }) : base(cmd, args, o)); })();
+
+  it('a root past the walk limit costs only what was not reached: found units and the caches are still swept', async () => {
+    const w = world();
+    const work = join(w.state, 'chats', 'c1', 'work');
+    mkdirSync(work, { recursive: true });
+    const wt = join(work, 'wt');
+    git(w.app, 'worktree', 'add', '-q', '-b', 'wt', wt);
+    write(join(wt, 'node_modules', 'left-pad', 'index.js'), 'x');
+    age(w.state, 40); age(w.ws, 40);
+    pad(join(w.ws, 'big'), 300);
+    const home = join(w.base, 'home'), tmp = join(w.base, 'tmp');
+    mkdirSync(tmp); write(join(home, '.cache', 'pip', 'wheel'), 'pip');
+    const s = sweeper(w, { containerCaches: true, home, tmpDir: tmp, run, walkMaxDirs: 100 });
+    const rec = await sweep(s, false);
+    expect(rec.truncated).toBe(true);
+    expect(manifestOf(s).notes).toContainEqual({ target: w.ws, reason: 'not walked to the end: directory walk limit reached (100)' });
+    expect(existsSync(join(wt, 'node_modules'))).toBe(false);
+    expect(existsSync(join(wt, 'src', 'index.js'))).toBe(true);
+    expect(existsSync(join(home, '.cache', 'pip'))).toBe(false);
+  });
+
+  it('a protected tree is not walked, so its size cannot use up the limit; it is still listed as protected', async () => {
+    const w = world();
+    const big = join(w.ws, 'big');
+    pad(big, 300);
+    const s = sweeper(w, { protectedPaths: [big], walkMaxDirs: 100 });
+    const rec = await sweep(s, true);
+    expect(rec.truncated).toBeUndefined();
+    expect(manifestOf(s).protected.some((p) => p.target === big)).toBe(true);
+  });
+
+  const HOUR = 3600_000;
+  function goCache(w: World): { home: string; tmp: string; dir: string; old: string; fresh: string; edge: string; exe: string; other: string[] } {
+    const home = join(w.base, 'home'), tmp = join(w.base, 'tmp'), dir = join(home, '.cache', 'go-build');
+    mkdirSync(tmp, { recursive: true });
+    const id = (c: string) => c.repeat(64);
+    const at = (p: string, hours: number) => { const t = new Date(Date.now() - hours * HOUR); utimesSync(p, t, t); };
+    const old = join(dir, 'aa', `${id('a')}-d`), fresh = join(dir, 'aa', `${id('b')}-a`), edge = join(dir, '0f', `${id('c')}-a`), exe = join(dir, 'ff', `${id('d')}-d`);
+    write(old, 'old object'); at(old, 8);
+    write(fresh, 'new'); at(fresh, 1);
+    write(edge, 'six and a half hours'); at(edge, 6.5); // its use may be up to an hour newer than its mtime
+    write(join(exe, 'stringer'), 'binary'); at(exe, 30);
+    const other = [join(dir, 'README'), join(dir, 'trim.txt'), join(dir, 'aa', 'note-a'), join(dir, 'fuzz', 'pkg', id('e') + '-a')];
+    for (const p of other) { write(p, 'keep'); at(p, 100); }
+    return { home, tmp, dir, old, fresh, edge, exe, other };
+  }
+  async function withoutGocache<T>(f: () => Promise<T>): Promise<T> {
+    const saved = process.env.GOCACHE; delete process.env.GOCACHE;
+    try { return await f(); } finally { if (saved !== undefined) process.env.GOCACHE = saved; }
+  }
+
+  it('trims only Go entries unused past the limit, while a Go build runs, and logs it', () => withoutGocache(async () => {
+    const w = world(), g = goCache(w);
+    w.procs = [{ pid: 7, comm: 'go', paths: [g.dir] }];
+    const s = sweeper(w, { containerCaches: true, home: g.home, tmpDir: g.tmp, run });
+    const r = await s.trimGoCache();
+    expect(r).toMatchObject({ dir: g.dir, removed: 2, kept: 2 });
+    expect(r.removedBytes).toBeGreaterThanOrEqual('old object'.length + 'binary'.length);
+    expect([g.old, g.exe].map(existsSync)).toEqual([false, false]);
+    expect([g.fresh, g.edge, ...g.other].every(existsSync)).toBe(true);
+    const events = readFileSync(join(w.state, 'events.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(events.filter((e) => e.type === 'storage_go_trim')).toHaveLength(1);
+    expect(s.status().running).toBeNull();
+  }));
+
+  it('trims nothing when the cache is protected, reached through a symlink, or a STOP file is there', () => withoutGocache(async () => {
+    const w = world(), g = goCache(w);
+    expect((await sweeper(w, { containerCaches: true, home: g.home, tmpDir: g.tmp, run, protectedPaths: [g.dir] }).trimGoCache()).skipped).toMatch(/protected/);
+    const linked = join(w.base, 'home2');
+    mkdirSync(linked); symlinkSync(join(g.home, '.cache'), join(linked, '.cache'));
+    expect((await sweeper(w, { containerCaches: true, home: linked, tmpDir: g.tmp, run }).trimGoCache()).skipped).toMatch(/symlink/);
+    write(join(w.state, 'storage-sweeper', 'STOP'), '');
+    expect((await sweeper(w, { containerCaches: true, home: g.home, tmpDir: g.tmp, run }).trimGoCache()).skipped).toMatch(/STOP/);
+    expect(existsSync(g.old)).toBe(true);
+  }));
+
+  it('the schedule trims every three hours and never without X056_SWEEP', () => withoutGocache(async () => {
+    const w = world(), g = goCache(w);
+    let now = Date.now();
+    const idle = async (s: StorageSweeper) => { for (let i = 0; i < 200 && s.status().running; i++) await new Promise((r) => setTimeout(r, 25)); };
+    const trims = () => (existsSync(join(w.state, 'events.jsonl')) ? readFileSync(join(w.state, 'events.jsonl'), 'utf8').split('\n').filter((l) => l.includes('storage_go_trim')).length : 0);
+    const opts = { containerCaches: true, home: g.home, tmpDir: g.tmp, run, now: () => now, sweepAt: '04:00' };
+    sweeper(w, { ...opts, schedule: false }).tick();
+    expect(trims()).toBe(0);
+    // Today's daily run is already done, so only the trim is due.
+    write(join(w.state, 'storage-sweeper', 'state.json'), JSON.stringify({ lastScheduledDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(now) }));
+    const s = sweeper(w, { ...opts, schedule: true });
+    s.tick(); await idle(s);
+    expect(trims()).toBe(1);
+    expect(existsSync(g.old)).toBe(false);
+    now += 60_000; s.tick(); await idle(s);
+    expect(trims()).toBe(1);
+    now += GO_TRIM.everyMs;
+    write(join(w.state, 'storage-sweeper', 'state.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(w.state, 'storage-sweeper', 'state.json'), 'utf8')), lastScheduledDate: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(now) }));
+    s.tick(); await idle(s);
+    expect(trims()).toBe(2);
+  }));
 });

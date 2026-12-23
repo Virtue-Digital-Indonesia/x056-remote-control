@@ -4,7 +4,7 @@ import {
   appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readlinkSync,
   realpathSync, renameSync, statfsSync, statSync, unlinkSync, writeFileSync, writeSync,
 } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { lstat, readdir, rm, unlink } from 'node:fs/promises';
 import { basename, delimiter, dirname, join, relative, resolve } from 'node:path';
 import { localParts, parseBriefAt } from './bot.js';
 
@@ -54,7 +54,17 @@ export const SWEEP_IDLE = { auto: 7, outputs: 14, worktree: 30, tmpCache: 3, tmp
 const ITEM_DEPTH = 4;
 /** The discovery walk stops this deep below a root. */
 const WALK_DEPTH = 8;
-const WALK_MAX_DIRS = 400_000;
+/** Per root. The workspace alone passed 400,000 on 28 Nov 2026; time is the real bound. */
+const WALK_MAX_DIRS = 1_500_000;
+/** The walk of every root together may use this much of the planning time. */
+const WALK_SHARE = 0.4;
+/**
+ * The Go build cache is also trimmed by age, because `go clean -cache` waits
+ * for a moment with no Go process and agents run Go around the clock. Same
+ * rule as Go's own trim (cmd/go/internal/cache): only `-a` / `-d` entries, by
+ * mtime, which a build refreshes at most once an hour (hence the extra hour).
+ */
+export const GO_TRIM = { everyMs: 3 * 3600_000, idleMs: 6 * 3600_000, mtimeSlackMs: 3600_000 } as const;
 const NM = 'node_modules';
 const NM_CACHES = ['.vite', '.vite-temp', '.cache'];
 const A2_DIRS = new Set(['.turbo', '.parcel-cache', '.pytest_cache']);
@@ -63,6 +73,7 @@ const M2_DIRS = new Set(['dist', 'build', 'target', 'out', 'coverage']);
 const IDLE_EXCLUDE = ['node_modules', '.next', 'dist', 'build', 'target', '.turbo', 'coverage', '.git'];
 /** Never descended into by the discovery walk. */
 const NO_DESCEND = new Set([NM, '.git', '.next', 'dist', 'build', 'target', 'out', 'coverage', '.turbo', '.parcel-cache', '.pytest_cache', '.venv', 'venv', '__pycache__', '.gradle', '.terraform']);
+const GO_ENTRY = /^[0-9a-f]{64}-[ad]$/;
 const LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock'];
 /**
  * A HINT only, never a reason to delete without approval: the volume's name
@@ -224,6 +235,9 @@ export interface RunRecord {
   truncated?: boolean;
 }
 
+interface SweeperState { lastScheduledDate?: string; currentManifest?: string; lastGoTrimAt?: number }
+export interface GoTrimResult { dir: string; removed: number; removedBytes: number; kept: number; keptBytes: number; skipped?: string }
+
 export interface CmdResult { code: number; stdout: string; stderr: string; timedOut?: boolean; /** stdout passed maxBytes and was cut. */ truncated?: boolean }
 export interface CmdOptions { cwd?: string; timeoutMs?: number; env?: Record<string, string>; input?: string; maxBytes?: number }
 export type CommandRunner = (cmd: string, args: string[], opts?: CmdOptions) => Promise<CmdResult>;
@@ -277,6 +291,8 @@ export interface StorageSweeperOptions {
   now?: () => number;
   log?: (msg: string) => void;
   concurrency?: number;
+  /** Directories the walk visits per root before it stops (tests). */
+  walkMaxDirs?: number;
 }
 
 // ---- small helpers --------------------------------------------------------
@@ -608,6 +624,10 @@ export class StorageSweeper {
   /** Once a day at sweepAt in tz; a swap inside the next two hours catches up. */
   tick(): void {
     if (!this.opts.schedule || this.active || this.devRefusal()) return;
+    this.dailyTick();
+    if (!this.active) this.goTrimTick();
+  }
+  private dailyTick(): void {
     const at = parseBriefAt(this.sweepAt)!;
     const { date, minutes } = localParts(this.now, this.tz);
     const st = this.state();
@@ -619,8 +639,17 @@ export class StorageSweeper {
     } catch (e) { this.log('scheduled run not started: ' + (e as Error).message); }
   }
 
-  private state(): { lastScheduledDate?: string; currentManifest?: string } { return readJson(join(this.dir, 'state.json')) ?? {}; }
-  private saveState(s: { lastScheduledDate?: string; currentManifest?: string }): void { writeJson(join(this.dir, 'state.json'), s); }
+  /** Every GO_TRIM.everyMs: drop the Go cache entries no build used for GO_TRIM.idleMs. */
+  private goTrimTick(): void {
+    if (!this.opts.containerCaches || !isRealDir(this.goCacheDir())) return;
+    const st = this.state();
+    if (this.now - (st.lastGoTrimAt ?? 0) < GO_TRIM.everyMs) return;
+    this.saveState({ ...st, lastGoTrimAt: this.now });
+    this.trimGoCache().catch((e) => this.log('Go cache trim failed: ' + (e as Error).message));
+  }
+
+  private state(): SweeperState { return readJson<SweeperState>(join(this.dir, 'state.json')) ?? {}; }
+  private saveState(s: SweeperState): void { writeJson(join(this.dir, 'state.json'), s); }
 
   // ---- read side ----
   runs(limit = RUNS_SHOWN): RunRecord[] {
@@ -695,6 +724,54 @@ export class StorageSweeper {
     const runId = this.begin('approval', 'approved');
     const done = this.runApproved(runId, manifest, items, budgetMs).finally(() => this.end());
     return { runId, done };
+  }
+
+  /**
+   * Remove the Go build cache entries that no build used for GO_TRIM.idleMs.
+   * Safe while Go runs: a build refreshes the mtime of what it reads, and a
+   * missing entry is only a cache miss. Everything else in the directory
+   * (README, trim.txt, fuzz/) stays. One `storage_go_trim` line per trim.
+   */
+  async trimGoCache(): Promise<GoTrimResult> {
+    const dev = this.devRefusal();
+    if (dev) throw new Error(dev);
+    const dir = this.goCacheDir();
+    const out: GoTrimResult = { dir, removed: 0, removedBytes: 0, kept: 0, keptBytes: 0 };
+    this.begin('scheduled', 'auto');
+    try {
+      this.phase('trimming the Go cache');
+      const ctx = await this.context(false, 10 * 60_000);
+      const why = this.essentials(ctx) ?? (isRealDir(dir) ? this.refusal(ctx, dir, true) : 'not a directory');
+      if (why) out.skipped = why;
+      else await this.trimGoEntries(ctx, dir, out);
+    } finally { this.end(); }
+    this.emit('storage_go_trim', { ...out, at: new Date(this.now).toISOString() });
+    this.log(`Go cache trim: ${out.skipped ? 'skipped: ' + out.skipped : `${out.removed} removed (${fmtBytes(out.removedBytes)}), ${out.kept} kept (${fmtBytes(out.keptBytes)})`}`);
+    return out;
+  }
+  private async trimGoEntries(ctx: Ctx, dir: string, out: GoTrimResult): Promise<void> {
+    const cutoff = this.now - GO_TRIM.idleMs - GO_TRIM.mtimeSlackMs;
+    for (let i = 0; i < 256; i++) {
+      try { this.checkStop(ctx); } catch (e) { out.skipped = (e as Error).message; return; }
+      const sub = join(dir, i.toString(16).padStart(2, '0'));
+      if (!isRealDir(sub)) continue;
+      const names = await readdir(sub).catch(() => [] as string[]);
+      await Promise.all(names.filter((n) => GO_ENTRY.test(n)).map(async (n) => {
+        const p = join(sub, n);
+        try {
+          const st = await lstat(p);
+          if (st.isSymbolicLink()) return;
+          if (st.mtimeMs >= cutoff) { out.kept++; out.keptBytes += st.size; return; }
+          // A directory is an executable Go cached (`go run`, `go tool`).
+          let size = st.size;
+          if (st.isDirectory()) {
+            for (const f of await readdir(p)) size += (await lstat(join(p, f))).size;
+            await rm(p, { recursive: true, force: true });
+          } else await unlink(p);
+          out.removed++; out.removedBytes += size;
+        } catch { /* a build replaced or removed it */ }
+      }));
+    }
   }
 
   private lockFile(): string { return join(this.dir, 'lock'); }
@@ -986,11 +1063,22 @@ export class StorageSweeper {
     try {
       // 1. Checkouts and plain dirs under the chat and workspace roots.
       const units = new Map<string, Unit>();
+      // A root too big to finish costs only what was not reached: the units
+      // already found, the caches and docker are still planned. (It used to
+      // drop the whole plan: every night but one from 28 Nov 2026 found nothing.)
+      const walkUntil = this.now + (ctx.planDeadline - this.now) * WALK_SHARE;
       for (const root of ctx.roots.filter((r) => r.kind === 'chat' || r.kind === 'workspace')) {
         this.checkStop(ctx, ctx.planDeadline);
         plan.scanned.roots++;
-        plan.scanned.dirs += await this.discover(ctx, root.path, units);
+        const walk = await this.discover(ctx, root.path, units, walkUntil);
+        plan.scanned.dirs += walk.visited;
+        if (walk.stopped) { plan.truncated = true; plan.notes.push({ target: root.path, reason: `not walked to the end: ${walk.stopped}` }); }
       }
+      // Before the units: the caches are cheap to judge and must not depend on
+      // how long the checkouts take.
+      if (this.opts.containerCaches) { this.checkStop(ctx, ctx.planDeadline); this.phase('planning caches'); addResult(await this.evalCaches(ctx)); }
+      if (this.opts.dind) { this.checkStop(ctx, ctx.planDeadline); this.phase('planning docker'); addResult(await this.evalDocker(ctx)); }
+      this.phase('planning checkouts');
       plan.scanned.units = units.size;
       plan.scanned.checkouts = [...units.values()].filter((u) => u.kind === 'checkout').length;
       // Shallow first: the workspace's own projects before deep chat trees.
@@ -1008,16 +1096,12 @@ export class StorageSweeper {
       const failed = settled.find((x): x is PromiseRejectedResult => x.status === 'rejected');
       if (failed) throw failed.reason;
       if (stopped) throw stopped;
-      // 2. Container caches and /tmp.
-      if (this.opts.containerCaches) { this.checkStop(ctx, ctx.planDeadline); this.phase('planning caches'); addResult(await this.evalCaches(ctx)); }
-      // 3. dind.
-      if (this.opts.dind) { this.checkStop(ctx, ctx.planDeadline); this.phase('planning docker'); addResult(await this.evalDocker(ctx)); }
     } catch (e) {
       if (!(e instanceof StopRequested)) throw e;
       plan.truncated = true;
       plan.notes.push({ reason: `plan stopped early: ${e.message}` });
     }
-    // 4. Sizes of what is protected, while the budget lasts.
+    // 2. Sizes of what is protected, while the budget lasts.
     this.phase('sizing protected');
     for (const g of ctx.protect) if (!plan.protected.some((p) => p.target === g.path)) plan.protected.push({ category: g.category, target: g.path, bytes: null, reason: g.reason });
     // The per-checkout entries first: the account and state trees are the
@@ -1035,13 +1119,19 @@ export class StorageSweeper {
     return plan;
   }
 
-  /** Bounded readdir walk: checkouts and the candidates inside them. Returns dirs visited.
+  /** Bounded readdir walk: checkouts and the candidates inside them. `stopped`
+   *  says why it ended early; what it found still stands, since every candidate
+   *  is judged on its own (ancestors and nested repositories included).
    *  Yields to the event loop every few hundred directories: the gateway keeps serving. */
-  private async discover(ctx: Ctx, rootPath: string, units: Map<string, Unit>): Promise<number> {
-    let visited = 0;
+  private async discover(ctx: Ctx, rootPath: string, units: Map<string, Unit>, until: number): Promise<{ visited: number; stopped?: string }> {
+    let visited = 0, stopped: string | undefined;
+    const maxDirs = this.opts.walkMaxDirs ?? WALK_MAX_DIRS;
+    // Nothing under a protected path is ever offered, and the plan lists it anyway.
+    const skip = new Set(ctx.protect.map((g) => g.path));
     const stack: { dir: string; depth: number; co: string | null }[] = [{ dir: rootPath, depth: 0, co: null }];
     while (stack.length) {
-      if (visited >= WALK_MAX_DIRS || this.now > ctx.planDeadline) throw new StopRequested(visited >= WALK_MAX_DIRS ? 'directory walk limit reached' : 'time budget used up');
+      if (visited >= maxDirs) { stopped = `directory walk limit reached (${maxDirs})`; break; }
+      if (this.now > until) { stopped = 'walk time used up'; break; }
       if (visited % 200 === 199) await new Promise((r) => setImmediate(r));
       const { dir, depth, co: parentCo } = stack.pop()!;
       visited++;
@@ -1053,6 +1143,7 @@ export class StorageSweeper {
       for (const e of entries) {
         if (!e.isDirectory()) continue; // a symlink is never a directory here
         const p = join(dir, e.name);
+        if (skip.has(p)) continue;
         let kind: Candidate['kind'] | null = e.name === NM ? 'nm' : e.name === '.next' ? 'next' : A2_DIRS.has(e.name) ? 'cache' : M2_DIRS.has(e.name) ? 'output' : null;
         // A checkout that happens to be called `out` or `build` is a checkout.
         const isCheckout = (kind || NO_DESCEND.has(e.name)) && e.name !== '.git' ? exists(join(p, '.git')) : false;
@@ -1073,7 +1164,7 @@ export class StorageSweeper {
     // A plain unit that sits inside a checkout belongs to it (cannot happen by
     // construction, but never let one escape the git checks).
     for (const [k, u] of units) if (u.kind === 'plain' && [...units.values()].some((c) => c.kind === 'checkout' && inside(u.root, c.root))) units.delete(k);
-    return visited;
+    return { visited, ...(stopped ? { stopped } : {}) };
   }
 
   private gitEnv = { GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
