@@ -56,6 +56,8 @@ const ITEM_DEPTH = 4;
 const WALK_DEPTH = 8;
 /** Per root. The workspace alone passed 400,000 on 28 Nov 2026; time is the real bound. */
 const WALK_MAX_DIRS = 1_500_000;
+/** Directories read at once: enough to keep a slow disk busy, few enough to leave the thread pool usable. */
+const WALK_BATCH = 8;
 /** The walk of every root together may use this much of the planning time. */
 const WALK_SHARE = 0.4;
 /**
@@ -1122,7 +1124,7 @@ export class StorageSweeper {
   /** Bounded readdir walk: checkouts and the candidates inside them. `stopped`
    *  says why it ended early; what it found still stands, since every candidate
    *  is judged on its own (ancestors and nested repositories included).
-   *  Yields to the event loop every few hundred directories: the gateway keeps serving. */
+   *  Directories are read off the main thread: the gateway keeps serving. */
   private async discover(ctx: Ctx, rootPath: string, units: Map<string, Unit>, until: number): Promise<{ visited: number; stopped?: string }> {
     let visited = 0, stopped: string | undefined;
     const maxDirs = this.opts.walkMaxDirs ?? WALK_MAX_DIRS;
@@ -1132,38 +1134,45 @@ export class StorageSweeper {
     while (stack.length) {
       if (visited >= maxDirs) { stopped = `directory walk limit reached (${maxDirs})`; break; }
       if (this.now > until) { stopped = 'walk time used up'; break; }
-      if (visited % 200 === 199) await new Promise((r) => setImmediate(r));
-      const { dir, depth, co: parentCo } = stack.pop()!;
-      visited++;
-      let entries: import('node:fs').Dirent[];
-      try { entries = readdirSync(dir, { withFileTypes: true }); } catch { continue; }
-      const git = entries.find((e) => e.name === '.git' && (e.isFile() || e.isDirectory()));
-      const co = git ? dir : parentCo;
-      if (git && !units.has(dir)) units.set(dir, { root: dir, kind: 'checkout', candidates: [] });
-      for (const e of entries) {
-        if (!e.isDirectory()) continue; // a symlink is never a directory here
-        const p = join(dir, e.name);
-        if (skip.has(p)) continue;
-        let kind: Candidate['kind'] | null = e.name === NM ? 'nm' : e.name === '.next' ? 'next' : A2_DIRS.has(e.name) ? 'cache' : M2_DIRS.has(e.name) ? 'output' : null;
-        // A checkout that happens to be called `out` or `build` is a checkout.
-        const isCheckout = (kind || NO_DESCEND.has(e.name)) && e.name !== '.git' ? exists(join(p, '.git')) : false;
-        if (isCheckout) kind = null;
-        if (kind) {
-          if (co) {
-            if (relative(co, p).split('/').length <= ITEM_DEPTH) units.get(co)!.candidates.push({ path: p, kind });
-          } else if (kind === 'nm' || kind === 'cache') {
-            const key = dir;
-            if (!units.has(key)) units.set(key, { root: dir, kind: 'plain', candidates: [] });
-            units.get(key)!.candidates.push({ path: p, kind });
+      // Read a few at a time off the main thread: a busy disk must not hold the gateway.
+      const batch = stack.splice(-Math.min(WALK_BATCH, maxDirs - visited));
+      visited += batch.length;
+      const listed = await Promise.all(batch.map((b) => readdir(b.dir, { withFileTypes: true }).catch(() => null)));
+      for (let i = 0; i < batch.length; i++) {
+        const entries = listed[i];
+        if (!entries) continue;
+        const { dir, depth, co: parentCo } = batch[i];
+        const git = entries.find((e) => e.name === '.git' && (e.isFile() || e.isDirectory()));
+        const co = git ? dir : parentCo;
+        if (git && !units.has(dir)) units.set(dir, { root: dir, kind: 'checkout', candidates: [] });
+        for (const e of entries) {
+          if (!e.isDirectory()) continue; // a symlink is never a directory here
+          const p = join(dir, e.name);
+          if (skip.has(p)) continue;
+          let kind: Candidate['kind'] | null = e.name === NM ? 'nm' : e.name === '.next' ? 'next' : A2_DIRS.has(e.name) ? 'cache' : M2_DIRS.has(e.name) ? 'output' : null;
+          // A checkout that happens to be called `out` or `build` is a checkout.
+          const isCheckout = (kind || NO_DESCEND.has(e.name)) && e.name !== '.git' ? exists(join(p, '.git')) : false;
+          if (isCheckout) kind = null;
+          if (kind) {
+            if (co) {
+              if (relative(co, p).split('/').length <= ITEM_DEPTH) units.get(co)!.candidates.push({ path: p, kind });
+            } else if (kind === 'nm' || kind === 'cache') {
+              const key = dir;
+              if (!units.has(key)) units.set(key, { root: dir, kind: 'plain', candidates: [] });
+              units.get(key)!.candidates.push({ path: p, kind });
+            }
           }
+          if ((!isCheckout && (kind || NO_DESCEND.has(e.name))) || depth + 1 > WALK_DEPTH) continue;
+          stack.push({ dir: p, depth: depth + 1, co });
         }
-        if ((!isCheckout && (kind || NO_DESCEND.has(e.name))) || depth + 1 > WALK_DEPTH) continue;
-        stack.push({ dir: p, depth: depth + 1, co });
       }
     }
     // A plain unit that sits inside a checkout belongs to it (cannot happen by
     // construction, but never let one escape the git checks).
-    for (const [k, u] of units) if (u.kind === 'plain' && [...units.values()].some((c) => c.kind === 'checkout' && inside(u.root, c.root))) units.delete(k);
+    for (const [k, u] of units) {
+      if (u.kind !== 'plain' || !inside(u.root, rootPath)) continue;
+      for (let d = u.root; inside(d, rootPath); d = dirname(d)) if (units.get(d)?.kind === 'checkout') { units.delete(k); break; }
+    }
     return { visited, ...(stopped ? { stopped } : {}) };
   }
 
