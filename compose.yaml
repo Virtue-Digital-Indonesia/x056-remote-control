@@ -4,6 +4,8 @@ services:
       context: .
       args:
         X056_BUILD_REVISION: ${X056_BUILD_REVISION:-unknown}
+    # Off cores 8-11, which Efran gave to the Valid Workspace releases (2026-12-24).
+    cpuset: "0-7,12-19"
     init: true
     restart: unless-stopped
     depends_on:

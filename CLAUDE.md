@@ -128,6 +128,11 @@ host. You are almost certainly in **production**; do not confuse them.
   directory, so containers, named volumes (`x056-devs_x056-state`) and the dind
   sidecar are per-instance. `X056_PORT` was the one hardcoded thing and is now a
   variable, defaulting to 4056 so production needs no `.env` change.
+- **CPU pin (2026-12-24, owner)**: `compose.yaml` keeps the gateway AND its dind
+  sidecar on cores `0-7,12-19`, off 8-11, which the owner gave to the Valid
+  Workspace releases. Live change: `docker update --cpuset-cpus <list> <container>`
+  (no restart; a re-created container takes the compose value). `nproc` in here
+  says 16, not 20. The dev instance takes the same lines when it updates.
 - **Three defaults were real leaks** and are overridden in the dev `.env`: the
   workspace root (would have exposed this repo, its `state/`, and every other
   project's `.env`), `X056_INTERACTIVE_PROJECTS` (the owner's `~/.claude`
