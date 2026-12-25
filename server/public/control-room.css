@@ -278,6 +278,50 @@ body[data-conversation-label-template=static][data-conversation-label-order=conv
 .memory-share-dialog .workspace-form p{overflow-wrap:anywhere;margin:0}
 .memory-share-dialog [role=alert]:empty{display:none}
 
+/* Import memories. Both choices share one grid cell and the progress view
+   has a fixed base height, so nothing moves while someone is choosing or waiting. */
+.memory-shared-from{color:var(--text)}
+.memory-import-dialog .workspace-form,.mi-choose,.mi-panes>div{display:grid;gap:16px;grid-template-columns:minmax(0,1fr);align-content:start}
+.memory-import-dialog [hidden]{display:none!important}
+.memory-import-dialog p{margin:0;overflow-wrap:anywhere}
+.memory-import-dialog [role=alert]:empty,.memory-import-dialog .mi-errors:empty,.memory-import-dialog .mi-hint:empty{display:none}
+.memory-import-dialog .workspace-check{color:var(--text);font-size:13px;line-height:1.5}
+.memory-import-dialog input[type=checkbox]{width:16px;height:16px;flex:none;margin:0;padding:0;accent-color:var(--accent)}
+.memory-import-dialog .mi-mode{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;border:0;margin:0;padding:4px;border-radius:11px;background:var(--surface-2)}
+.mi-mode legend{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.memory-import-dialog .mi-mode label{position:relative;display:grid;place-items:center;text-align:center;min-height:36px;padding:4px 8px;border-radius:8px;font-size:12.5px;line-height:1.35;cursor:pointer;color:var(--muted)}
+.memory-import-dialog .mi-mode label:has(:checked){background:var(--bg);color:var(--text);font-weight:550;box-shadow:0 1px 3px #0002}
+html[data-theme=dark] .memory-import-dialog .mi-mode label:has(:checked){background:var(--surface-3)}
+.memory-import-dialog .mi-mode input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.mi-mode label:has(:focus-visible){outline:2px solid var(--accent);outline-offset:1px}
+.mi-panes{display:grid;grid-template-columns:minmax(0,1fr)}
+.mi-panes>div{grid-area:1/1}
+.mi-panes>div[inert]{visibility:hidden}
+.memory-import-dialog .mi-search{display:flex;flex-direction:row;margin:0;border:1px solid var(--border);border-radius:9px;padding:0 12px;gap:8px;min-width:0}
+.memory-import-dialog .mi-search input:not([type=radio]):not([type=checkbox]){flex:1;border:0;border-radius:0;background:none;padding:10px 0;outline:none;font-size:13px}
+@media(max-width:650px){.memory-import-dialog .mi-search input:not([type=radio]):not([type=checkbox]){font-size:16px}}
+.memory-import-dialog .mi-search:focus-within{outline:2px solid var(--accent);outline-offset:1px}
+[data-pane=own] .workspace-check{align-items:flex-start}
+[data-pane=own] .workspace-check input{margin-top:2px}
+[data-pane=own] small{display:block;margin-top:3px;font-size:12px;color:var(--muted)}
+.mi-list{height:198px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--border);border-radius:9px;margin-top:-6px}
+.memory-import-dialog .mi-list .workspace-check{min-height:36px;padding:6px 12px;box-sizing:border-box;cursor:pointer}
+.mi-list .workspace-check:hover{background:var(--surface-2)}
+.mi-list .workspace-check span{overflow-wrap:anywhere}
+.mi-list>.cr-note{padding:12px}
+.mi-run{display:grid;gap:14px;min-height:172px;align-content:start;grid-template-columns:minmax(0,1fr)}
+.memory-import-dialog .mi-route{font-size:12px;color:var(--muted);line-height:1.6}
+.memory-import-dialog .mi-step{font-size:15px;line-height:1.55;min-height:47px;color:var(--text);outline:none}
+.mi-meter{display:flex;align-items:center;gap:14px}
+.mi-meter progress{flex:1;min-width:0;height:6px;appearance:none;-webkit-appearance:none;border:0;border-radius:6px;overflow:hidden;background:var(--surface-3)}
+.mi-meter progress::-webkit-progress-bar{background:var(--surface-3)}
+.mi-meter progress::-webkit-progress-value{background:var(--accent);transition:width .3s}
+.mi-meter progress::-moz-progress-bar{background:var(--accent)}
+.mi-count{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;min-width:84px;text-align:right}
+.mi-errors{margin:0;padding-left:18px;font-size:12px;line-height:1.6;color:var(--muted);max-height:120px;overflow:auto;overflow-wrap:anywhere}
+@media(max-width:650px){.mi-run{min-height:188px}}
+.memory-import-dialog footer{min-height:36px}
+
 /* Action rows use the message column; full tool input opens in the top layer. */
 .thread .act{width:100%;max-width:100%;box-sizing:border-box;min-width:0;min-height:28px;cursor:pointer;border-radius:6px;padding:3px 0;margin:2px 0}
 .thread .act .el{flex:1;min-width:0;max-width:none}

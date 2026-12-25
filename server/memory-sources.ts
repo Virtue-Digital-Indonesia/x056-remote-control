@@ -8,7 +8,7 @@ import { stripAsk, stripAskInstructions } from '../src/question.js';
 import { projectDirName } from './memories.js';
 import { ArtifactStore } from './workspace-store.js';
 import type { SessionManager } from './manager.js';
-import type { MemoryStore } from './memory-store.js';
+import type { MemoryEntry, MemoryStore } from './memory-store.js';
 
 export function cleanMemorySource(raw: string) {
   return stripAskInstructions(stripAsk(stripMemoryContext(stripTeamLine(readMessageSender(raw).text))))
@@ -38,6 +38,13 @@ export interface IngestResult {
   errors: string[];
   truncated: boolean;
 }
+/** For the import job (memory-import.ts); never taken from a request body. */
+export interface IngestHooks {
+  /** Asked between slices; true stops after the rows already written. */
+  cancelled?: () => boolean;
+  /** A memory file became a new proposal. */
+  proposed?: (entry: MemoryEntry, content: string) => Promise<void>;
+}
 export class MemorySources {
   constructor(
     private manager: SessionManager,
@@ -47,6 +54,7 @@ export class MemorySources {
   async ingestProject(
     pid: string,
     options: { conversations?: boolean; legacy?: boolean; artifacts?: boolean; sessionId?: string } = {},
+    hooks: IngestHooks = {},
   ): Promise<IngestResult> {
     const project = this.manager.listProjects().projects.find((p) => p.id === pid);
     if (!project) throw new Error('Project not found');
@@ -69,11 +77,12 @@ export class MemorySources {
       sliceStart = performance.now();
     };
     const ingestAll = async (inputs: SourceInput[], propose = false) => {
-      for (let i = 0; i < inputs.length; ) {
+      for (let i = 0; i < inputs.length && !hooks.cancelled?.(); ) {
         // One transaction per batch; the store stops the batch at SLICE_MS.
         const written = this.store.ingestMany(inputs.slice(i, i + 500), SLICE_MS);
         i += written.length;
         for (const r of written) {
+          if (hooks.cancelled?.()) break;
           if ('error' in r) {
             result.errors.push(r.error.message);
             continue;
@@ -85,10 +94,17 @@ export class MemorySources {
           if (propose && !r.source.excluded) {
             try {
               const p = this.store.proposeSource(r.source.id, {}, 'legacy import');
-              if (!p.existed) result.proposed++;
+              if (!p.existed) {
+                result.proposed++;
+                await hooks.proposed?.(p.entry, r.source.content);
+              }
             } catch (e) {
               result.errors.push((e as Error).message);
             }
+            // Each proposal looks through every memory for its source: 200 files
+            // in one go held the gateway for seconds.
+            await yieldLoop();
+            sliceStart = performance.now();
           }
         }
         await yieldLoop();
@@ -165,6 +181,7 @@ export class MemorySources {
         }
         if (names.length > 500) result.truncated = true;
         for (const name of names.slice(0, 500)) {
+          if (hooks.cancelled?.()) break;
           try {
             const path = realpathSync(join(root, name));
             if (!path.startsWith(root + sep) || seen.has(path)) continue;
