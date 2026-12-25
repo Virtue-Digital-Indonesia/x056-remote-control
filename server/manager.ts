@@ -676,7 +676,7 @@ export class SessionManager {
     for (const w of this.limitWatches.values()) if (w.timer) clearTimeout(w.timer);
     for (const run of this.runs.values()) run.control?.abort();
     for (const pool of this.pools()) pool.shutdown();
-    this.sharedMemory?.documents.close();
+    this.sharedMemory?.stopBackground();
     this.fileStore?.close(); this.titleWorker?.close();
     closeGatewayDb(this.opts.stateDir);
   }

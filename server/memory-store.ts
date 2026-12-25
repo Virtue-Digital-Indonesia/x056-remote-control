@@ -230,9 +230,14 @@ export class MemoryStore {
     this.meta=new MemorySourceMeta(this.db,join(stateDir,'memory.sqlite'));
   }
   close() {
+    this.stopBackground();
+    this.db.close();
+  }
+  /** Shutdown: nothing works on the files after this. The database stays open
+   *  for a turn that is still finishing. */
+  stopBackground() {
     this.meta.close();
     this.documents.close();
-    this.db.close();
   }
   // Folds the retired kinds into `fact`. `context` stays only where it means the
   // Project brief; elsewhere it was a catch-all and becomes a fact too.
@@ -988,7 +993,7 @@ export class MemoryStore {
     return {groups,rows,special:special.map(s=>s.id),total};
   }
   private sourcesInside(q: MemoryQuery = {}, includeExcluded = false) {
-    const offset=Math.max(0,Number(q.offset)||0),limit=Math.max(1,Math.min(200,Number(q.limit)||50)),term=includeExcluded?'':fts(q.query||''),
+    const offset=Math.max(0,Math.trunc(Number(q.offset)||0)),limit=Math.max(1,Math.min(200,Math.trunc(Number(q.limit)||50))),term=includeExcluded?'':fts(q.query||''),
       needle=includeExcluded&&q.query?normalize(q.query):'',indexing=this.meta.indexing?{indexing:true}:{};
     const order=(a:{at:number;seq:number},b:{at:number;seq:number})=>b.at-a.at||a.seq-b.seq,page=(ids:{id:string}[])=>ids.slice(offset,offset+limit).map(s=>this.source(s.id)!);
     if(term){const rule=this.sourceRule(q),rows=this.meta.matching(term,false).filter(rule.row).sort((a,b)=>b.at-a.at);return {items:page(rows),total:rows.length,...indexing};}

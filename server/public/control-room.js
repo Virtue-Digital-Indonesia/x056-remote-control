@@ -1892,7 +1892,8 @@ window.createControlRoom = function (engine) {
     memoryRows = [],
     memorySelection = new Map(),
     memoryRequest = 0,
-    memoryTimer;
+    memoryTimer,
+    memoryNoSources = '';
   workspace.insertAdjacentHTML(
     'beforeend',
     `<div id="crMemory" class="cr-page" hidden><div class="cr-heading"><div><div class="cr-eyebrow">SHARED KNOWLEDGE</div><h1>Memory</h1><p>Decisions and context that travel with your work.</p></div><div class="workspace-actions"><button id="memoryMore" class="cr-icon" aria-label="Memory tools">${ic('more')}</button><button id="memoryImport" class="cr-secondary">Import memories</button><button id="memoryNew" class="cr-primary">${ic('plus')} New memory</button></div></div><div id="memoryStats" class="memory-stats"></div><div class="cr-tabs memory-tabs" role="group" aria-label="Memory view"><button data-memory-tab="knowledge" class="selected">Memory</button><button data-memory-tab="inbox">Inbox <span id="memoryInboxCount"></span></button><button data-memory-tab="sources">Sources</button></div><div class="memory-filters"><label class="cr-search">${ic('search')}<input id="memorySearch" type="search" placeholder="Search knowledge and decisions" aria-label="Search memory"></label><select id="memoryProject" aria-label="Memory project"></select><select id="memoryKind" aria-label="Memory type"><option value="">All types</option>${memoryKinds.map((k) => `<option>${k}</option>`).join('')}</select><select id="memoryProvider" aria-label="Memory provider"><option value="">Both providers</option><option value="codex">ChatGPT / Codex</option><option value="claude">Claude</option></select><button id="memorySharedChip" class="cr-secondary memory-chip" aria-pressed="false">${ic('share')}<span>Shared with us</span></button><button id="memoryFilters" class="cr-secondary">Filters</button></div><div id="memoryExtra" class="memory-filters" hidden><select id="memoryConversation" aria-label="Memory conversation"><option value="">All conversations</option></select><select id="memoryStatus" aria-label="Memory status"><option value="confirmed">Confirmed</option><option value="archived">Archived</option><option value="deleted">Trash</option><option value="superseded">Superseded</option></select><select id="memoryScope" aria-label="Memory sharing scope"><option value="">All scopes</option><option value="conversation">Conversation</option><option value="project">Work / Chat</option><option value="space">Primary Project</option><option value="shared">Shared projects</option><option value="global">Workspace</option></select><input id="memoryTag" type="search" placeholder="Filter by tag" aria-label="Memory tag"><label class="workspace-check"><input type="checkbox" id="memoryExcluded">Excluded sources</label></div><div id="memoryBulk" class="workspace-bulk" hidden><strong></strong><button data-memory-bulk="confirmed">Confirm</button><button data-memory-bulk="archived">Archive</button><button data-memory-bulk="deleted">Move to trash</button><button data-memory-merge>Merge</button><button data-memory-clear>Clear</button></div><p id="memoryNotice" class="cr-note"></p><div id="memoryFileActions" class="workspace-actions" hidden><button id="memoryUploadFiles" class="cr-secondary">Upload files</button><button id="memoryChooseFiles" class="cr-secondary">Choose from Files</button></div><div id="memoryDocumentJobs"></div><div id="memoryItems" aria-live="polite"></div><div id="memoryPages" class="memory-pagination"></div></div>`,
@@ -1991,10 +1992,11 @@ window.createControlRoom = function (engine) {
         ]);
       if (serial !== memoryRequest) return;
       if(memoryTab==='sources'&&window.rcProjectSpaces?.enabled())loadMemoryDocuments(serial);
+      memoryNoSources = stats.indexing ? 'Sources are still being counted. They show up here in a few minutes.' : 'No sources in this view';
       const counts = Object.fromEntries(stats.entries.map((x) => [x.status, Number(x.count)]));
       $('memoryInboxCount').textContent = counts.proposed || '';
       $('memoryStats').innerHTML =
-        `<span><strong>${counts.confirmed || 0}</strong> confirmed</span><span><strong>${counts.proposed || 0}</strong> to review</span><span><strong>${stats.sources}</strong> ${stats.sources===1?'source':'sources'}</span><span class="memory-enabled">${stats.settings.enabled ? 'Memory on' : 'Memory off'} · ${stats.settings.maxTokens.toLocaleString()} token budget</span>`;
+        `<span><strong>${counts.confirmed || 0}</strong> confirmed</span><span><strong>${counts.proposed || 0}</strong> to review</span><span>${stats.indexing?'Counting sources…':`<strong>${stats.sources}</strong> ${stats.sources===1?'source':'sources'}`}</span><span class="memory-enabled">${stats.settings.enabled ? 'Memory on' : 'Memory off'} · ${stats.settings.maxTokens.toLocaleString()} token budget</span>`;
       $('memoryNotice').textContent =
         memoryTab === 'inbox'
           ? 'Review proposals before they can be included in new turns.'
@@ -2008,7 +2010,7 @@ window.createControlRoom = function (engine) {
         memoryTab === 'activity'
           ? memoryActivity(memoryRows)
           : memoryTab === 'sources'
-            ? (memoryRows.length?memorySourceRows(memoryRows):(window.rcProjectSpaces?.enabled()?'':memoryEmpty('No sources in this view')))
+            ? (memoryRows.length?memorySourceRows(memoryRows):(window.rcProjectSpaces?.enabled()?'':memoryEmpty(memoryNoSources)))
             : memoryEntryRows(memoryRows);
       if(memoryTab==='shared')$('memoryItems').innerHTML=(data.entries?.length?memoryEntryRows(data.entries):'')+(data.sources?.length?memorySourceRows(data.sources):'')||memoryEmpty('No shared memory in this view');
       const total = data.total || memoryRows.length;
@@ -2057,7 +2059,7 @@ window.createControlRoom = function (engine) {
           (s) =>
             `<article class="memory-row"><span class="memory-source-icon">${ic(s.kind === 'conversation' ? 'chat' : 'file')}</span><button class="memory-row-main" data-memory-source="${esc(s.id)}"><span class="memory-row-top"><strong>${esc(s.title)}</strong><span class="memory-kind">${esc(s.kind)}</span></span><span class="memory-excerpt">${esc(s.content.slice(0, 180))}</span><span class="memory-meta">${esc(memoryProjectName(s.spaceId||s.projectId))} · ${esc(memoryDate(s.at))}${s.excluded ? ' · Excluded' : ''}</span></button></article>`,
         )
-        .join('') || memoryEmpty('No sources in this view')
+        .join('') || memoryEmpty(memoryNoSources)
     );
   }
   function memoryPassageRows(passages=[]) {
@@ -3327,7 +3329,7 @@ window.createControlRoom = function (engine) {
     try{const data=await memoryRequestApi('documents?'+memoryQuery()),query=$('memorySearch').value.trim(),hits=query?await memoryRequestApi('source/search?'+memoryQuery()+'&access=library&limit=20'):{items:[]};if(serial!==memoryRequest||memoryTab!=='sources')return;const jobs=data.items.filter(d=>d.excluded===$('memoryExcluded').checked&&(!query||d.title.toLowerCase().includes(query.toLowerCase())||hits.items.some(p=>p.sourceId===d.id)));
       $('memoryDocumentJobs').innerHTML=jobs.length?'<h2 class="rc-space-section-title">Document sources</h2>'+jobs.map(d=>`<article class="memory-row"><button class="memory-row-main" data-memory-document="${esc(d.id)}"><strong>${esc(d.title)}</strong><span class="memory-meta">${esc(sourceState(d.state))}${d.activeVersionId&&['queued','processing','failed','cancelled'].includes(d.state)?' · Previous version remains active':''} · ${esc(memoryProjectName(d.owner.id))}</span>${d.error?`<span class="memory-warning">${esc(d.error)}</span>`:''}</button></article>`).join(''):'';
       if(hits.items.length)$('memoryDocumentJobs').insertAdjacentHTML('beforeend','<h3>Matching passages</h3>'+hits.items.map(p=>`<button class="memory-row-main memory-source-search-hit" data-memory-document="${esc(p.sourceId)}"><strong>${esc(p.title)}</strong><span class="memory-meta">${esc(memoryLocator(p.locator))}</span><span>${esc(p.text.slice(0,350))}</span></button>`).join(''));
-      if(!memoryRows.length)$('memoryItems').innerHTML=jobs.length||hits.items.length?'':memoryEmpty('No sources in this view');
+      if(!memoryRows.length)$('memoryItems').innerHTML=jobs.length||hits.items.length?'':memoryEmpty(memoryNoSources);
       $('memoryDocumentJobs').querySelectorAll('[data-memory-document]').forEach(b=>b.onclick=()=>showDocumentSource(b.dataset.memoryDocument));
       if(jobs.some(d=>['queued','processing'].includes(d.state)))setTimeout(()=>{if(serial===memoryRequest&&!$('crMemory').hidden)loadMemoryDocuments(serial);},900);
     }catch(e){if(serial===memoryRequest)$('memoryDocumentJobs').textContent=e.message;}

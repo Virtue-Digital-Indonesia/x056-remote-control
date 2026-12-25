@@ -206,6 +206,30 @@ describe('light source index', () => {
     expect(s.sources({}).total).toBe(50 - Number(!db(old).prepare('SELECT excluded e FROM memory_sources WHERE rowid=5').get()!.e));
   });
 
+  it('copies the sources although another table cannot be copied, and tries that one again', async () => {
+    const f = fixture(), old = f.openOld();
+    seed(f, old);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    db(old).exec("CREATE TABLE memory_context_spaces(id TEXT PRIMARY KEY,space_id TEXT NOT NULL) WITHOUT ROWID; CREATE TRIGGER refuse BEFORE INSERT ON memory_context_spaces BEGIN SELECT RAISE(ABORT,'refused'); END;");
+    const s = f.open(), done = () => (db(s).prepare('SELECT name FROM memory_source_fill WHERE done=1 ORDER BY name').all() as { name: string }[]).map((r) => r.name);
+    await vi.waitFor(() => expect(done()).toEqual(['fts', 'meta']), { timeout: 20000 });
+    await vi.waitFor(() => expect(log).toHaveBeenCalledWith(expect.stringMatching(/^memory source index: /)), { timeout: 20000 });
+    expect(s.sources({}).total).toBe(old.sources({}).total);
+    log.mockRestore();
+  });
+
+  it('stops copying at shutdown without closing the database, and takes a fractional page', async () => {
+    const f = fixture(), old = f.openOld();
+    seed(f, old);
+    const s = f.open();
+    s.stopBackground();
+    await new Promise((r) => setTimeout(r, MemorySourceMeta.START_MS + 200));
+    expect(db(s).prepare('SELECT COUNT(*) n FROM memory_source_meta').get()!.n).toBe(0);
+    const next = f.open();
+    await finish(next);
+    expect(next.sources({ limit: 2.5, offset: 1.5 }).items.map((x) => x.id)).toEqual(old.sources({ limit: 2, offset: 1 }).items.map((x) => x.id));
+  });
+
   it('stays right when an older gateway wrote to the database in between', async () => {
     const f = fixture(), first = f.open(), out = seed(f, first);
     await finish(first);

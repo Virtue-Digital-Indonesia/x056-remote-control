@@ -1422,6 +1422,42 @@ contract `docs/task-list-contract.md`.
   sheet (`ios/X056/App/TaskList.swift`, `Views/TaskListViews.swift`), written
   but unbuilt here: `docs/ios-task-list.patch` is for the Mac.
 
+## Memory import and the source index (2026-12-25)
+
+Efran's import into a Project answered "HTTP 504": counting a Project's sources
+decoded all 101k source rows on the event loop (72 s), and nothing the old
+dialog imported ever reached the Project he had open.
+
+- **Import = a background job** (`server/memory-import.ts`). `POST
+  /api/memory/import-jobs {to, from[], memoryFiles, conversations, artifacts}`
+  answers 202 at once; `GET` lists (or `?id=`), `POST .../cancel`. One job at a
+  time (409 `import_running` with the job), in memory only: a restart drops it
+  and running it again skips what is done. Panel only: a signed agent or the
+  external /mcp gets 403.
+- **From other Projects** shares every CONFIRMED, non-global memory as a read
+  grant (241 memories in 2.4 s on real data); they stay owned by their Project.
+  A share the owner stopped stays stopped, same content is skipped. "Their
+  Claude memory files" are imported into the SOURCE Project first, each real
+  folder once, then shared. **This project's own history** indexes the
+  Project's conversations, files and results.
+- **`looksLikeCredential`**: a file that looks like it holds a password stays in
+  the Inbox (never auto-confirmed), and a confirmed memory that does is not
+  shared (`heldBack`). It leans to yes: about half its hits on real files are
+  false alarms. Sharing one by hand still works.
+- **`server/memory-source-meta.ts`**: a light copy of `memory_sources` without
+  the text, kept by SQLite TRIGGERS (so an older image keeps it right too).
+  Rows from before are copied once after boot by a worker thread (~2-3 min for
+  101k); until then stats and sources carry `indexing: true` and the panel says
+  "Counting sources…". `stats` and `sources` ask the access rule once per GROUP
+  (conversation, owner, kind) and singly only for sources with an owner
+  mapping, a grant, a turn reference or an exclusion: a new rule that looks at
+  anything else of a source must join the group key or that `special` set.
+- **Never `DELETE FROM source_fts WHERE id=?`** (it reads the whole index); use
+  `meta.textRow` before the write and `meta.setText` after it.
+- Many reads in one request go inside `store.withReads(...)`: synchronous, no
+  writes. A broad text search still takes 2-5 s on the live data (it was
+  20-40 s).
+
 ## External memory approvals over MCP (2026-11-02)
 
 Efran's external assistant reaches the gateway over the HTTP `/mcp` endpoint,

@@ -66,7 +66,8 @@ const { DatabaseSync } = require('node:sqlite'), { workerData: w, parentPort } =
 (async () => {
   const db = new DatabaseSync(w.path);
   db.exec('PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL');
-  for (const job of w.jobs) {
+  let failed;
+  for (const job of w.jobs) try {
     const next = db.prepare(job.next), read = db.prepare(job.read), copy = db.prepare(job.copy),
       save = db.prepare('UPDATE memory_source_fill SET cursor=max(cursor,?),done=? WHERE name=?');
     let cursor = db.prepare('SELECT cursor FROM memory_source_fill WHERE name=?').get(job.name).cursor;
@@ -85,8 +86,9 @@ const { DatabaseSync } = require('node:sqlite'), { workerData: w, parentPort } =
       if (!done) await new Promise((r) => setTimeout(r, w.gapMs));
     }
     parentPort.postMessage(job.name);
-  }
+  } catch (e) { failed ??= e; } // The other jobs do not depend on this one.
   db.close();
+  if (failed) throw failed;
 })();`;
 
 /**
@@ -109,12 +111,14 @@ const { DatabaseSync } = require('node:sqlite'), { workerData: w, parentPort } =
  */
 export class MemorySourceMeta {
   static readonly START_MS = 250;
+  /** Doubles with each failure in a row, up to 64 times this (about 5 minutes). */
   static readonly RETRY_MS = 5000;
   static readonly LIMITS = { sliceMs: 25, gapMs: 5, rows: 200 };
   private unfilled: Set<string>;
   private timer?: NodeJS.Timeout;
   private worker?: Worker;
   private closed = false;
+  private failures = 0;
 
   constructor(private db: DatabaseSync, private path: string) {
     // One transaction: "nothing to copy" may only be recorded together with the triggers.
@@ -194,11 +198,11 @@ export class MemorySourceMeta {
     this.worker = worker;
     worker.unref();
     worker.on('exit', () => { this.worker = undefined; });
-    worker.on('message', (name) => this.unfilled.delete(name));
+    worker.on('message', (name) => { this.unfilled.delete(name); this.failures = 0; });
     worker.on('error', (e) => {
       if (this.closed) return;
       console.error('memory source index: ' + e.message);
-      this.schedule(MemorySourceMeta.RETRY_MS);
+      this.schedule(MemorySourceMeta.RETRY_MS * 2 ** Math.min(6, this.failures++));
     });
   }
 
