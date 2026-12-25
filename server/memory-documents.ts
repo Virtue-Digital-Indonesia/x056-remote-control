@@ -153,11 +153,11 @@ export class MemoryDocuments {
   return all.sort((a,b)=>score(b)-score(a)||a.ordinal-b.ordinal);
  }
  passage(id:string):MemoryPassage|undefined{return this.decode(this.db.prepare('SELECT data FROM memory_passages WHERE id=?').get(id));}
- search(q:MemoryQuery):{items:MemoryPassage[];total:number}{return this.store.withScope(()=>this.searchInside(q));}
+ search(q:MemoryQuery):{items:MemoryPassage[];total:number}{return this.store.withReads(()=>this.searchInside(q));}
  private searchInside(q:MemoryQuery):{items:MemoryPassage[];total:number}{
   const term=fts(q.query||''),sql=term?'SELECT p.data FROM passage_fts JOIN memory_passages p ON p.id=passage_fts.id WHERE passage_fts MATCH ? ORDER BY bm25(passage_fts)':'SELECT data FROM memory_passages ORDER BY rowid DESC';
-  const rows=this.db.prepare(sql).all(...(term?[term]:[])).map(r=>this.decode<MemoryPassage>(r)!).filter(p=>{const source=this.store.source(p.sourceId);return !!source&&source.versionId===p.versionId&&(q.access==='library'?!source.excluded&&this.store.sourceVisible(source,q):!this.store.sourceContextProblem(source,q));});
-  const offset=Math.max(0,Number(q.offset)||0),limit=Math.max(1,Math.min(200,Number(q.limit)||20));return {items:rows.slice(offset,offset+limit).map(p=>({...p,owner:this.store.ownerOf(this.store.source(p.sourceId)!)})),total:rows.length};
+  const rows=this.db.prepare(sql).all(...(term?[term]:[])).map(r=>this.decode<MemoryPassage>(r)!).filter(p=>{const source=this.store.sourceLight(p.sourceId);return !!source&&source.versionId===p.versionId&&(q.access==='library'?!source.excluded&&this.store.sourceVisible(source,q):!this.store.sourceContextProblem(source,q));});
+  const offset=Math.max(0,Number(q.offset)||0),limit=Math.max(1,Math.min(200,Number(q.limit)||20));return {items:rows.slice(offset,offset+limit).map(p=>({...p,owner:this.store.ownerOf(this.store.sourceLight(p.sourceId)!)})),total:rows.length};
  }
  citation(p:MemoryPassage,source:KnowledgeSource):SourceCitation{return {sourceId:p.sourceId,versionId:p.versionId,passageId:p.id,locator:p.locator,file:p.file,sourceProjectId:source.document?.sourceProjectId||undefined,sourceSessionId:source.document?.sourceSessionId||undefined};}
 }

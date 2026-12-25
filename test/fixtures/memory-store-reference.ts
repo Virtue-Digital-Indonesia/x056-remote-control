@@ -598,6 +598,9 @@ export class MemoryStore {
     if(!settings.crossProject&&!this.local(this.ownerOf(e),q)&&(e.scope!=='global'||!!e.projectId)&&!this.selected({kind:'entry',id:e.id,version:String(e.revision)},q)?.allowCrossProjectForTurn)return 'Cross-project retrieval disabled';
     return;
   }
+  // Not in the frozen copy: the live MemoryDocuments calls these on its store.
+  withReads<T>(work:()=>T):T{return this.withScope(work);}
+  sourceLight(id:string){return this.source(id);}
   withScope<T>(work:()=>T):T{return this.resolver?this.resolver.withSnapshot(work):work();}
   searchContext(q:MemoryQuery) { return this.search({...q,access:'context',status:'confirmed',eligibleOnly:true}); }
   search(q:MemoryQuery={}) {return this.withScope(()=>this.searchInside(q));}

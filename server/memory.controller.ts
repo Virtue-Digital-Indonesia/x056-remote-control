@@ -354,14 +354,14 @@ export class MemoryController {
   @Post('references') @HttpCode(200) setReferences(@Body() b:Parameters<ReturnType<MemoryController['store']>['access']['setReferences']>[0]) {
     return this.call(()=>{this.validateProject(b.projectId,b.sessionId);if(!b.projectId||!b.sessionId)throw new Error('Choose a conversation');return this.store().access.setReferences(b);});
   }
-  @Get('shared') shared(@Query() q:MemoryQuery){return this.call(()=>{
+  @Get('shared') shared(@Query() q:MemoryQuery){return this.call(()=>this.store().withReads(()=>{
     const recipient=q.spaceId?{kind:'space',id:q.spaceId}:q.projectId?{kind:'execution',id:q.projectId}:undefined;
     if(!recipient)return {entries:[],sources:[],total:0};
     const grants=this.store().access.grants().filter(g=>g.active&&g.recipient.kind===recipient.kind&&g.recipient.id===recipient.id),term=(q.query||'').toLowerCase();
     const entries=grants.filter(g=>g.subject.kind==='entry').map(g=>this.store().get(g.subject.id)).filter((e):e is MemoryEntry=>!!e&&e.status==='confirmed'&&this.store().visible(e,q)&&(!term||(e.title+' '+e.content).toLowerCase().includes(term)));
     const sources=grants.filter(g=>g.subject.kind==='source').map(g=>this.store().source(g.subject.id)).filter(s=>!!s&&!s.excluded&&this.store().sourceVisible(s,q)&&(!term||(s.title+' '+s.content).toLowerCase().includes(term)));
     return {entries,sources,total:entries.length+sources.length};
-  });}
+  }));}
   @Get('documents') documents(@Query() q:MemoryQuery){return this.call(()=>{
     const rows=this.store().documents.all().filter(d=>(!q.spaceId||d.owner.kind==='space'&&d.owner.id===q.spaceId)&&(!q.projectId||d.owner.kind==='execution'&&d.owner.id===q.projectId));
     return {items:rows,limits:EXTRACTION_LIMITS};

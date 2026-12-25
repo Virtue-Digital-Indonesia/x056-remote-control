@@ -7,6 +7,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import type { ProjectContext, ProjectContextResolver } from './project-context.js';
 import { MemoryDocuments, type MemoryPassage, type SourceCitation } from './memory-documents.js';
 import { MemoryAccessStore, MemoryConflict, MemoryReferenceConflict, type MemoryOwner, type MemorySubject, type MemorySelection, type MemoryGrant, type MemoryReferenceSet } from './memory-access.js';
+import { MemorySourceMeta, sourceGroupKey, type SourceLight, type SourceRow } from './memory-source-meta.js';
 export { MemoryConflict, MemoryReferenceConflict } from './memory-access.js';
 
 // Three kinds a person chooses between, plus `context`, which only the Project brief
@@ -172,9 +173,9 @@ const fts = (value: string) =>
     .join(' OR ');
 export const estimateMemoryTokens = (value: string) => Math.ceil(Buffer.byteLength(value, 'utf8') / 3);
 
-/** Reads that context() would otherwise repeat once per row (2,342 owner
- *  lookups, ~1,000 each of get / grant / reference, 538 settings reads per
- *  send on the live store). Lives for ONE synchronous context() call: it holds
+/** Reads that context(), sources() and stats() would otherwise repeat once per
+ *  row (2,342 owner lookups, ~1,000 each of get / grant / reference, 538
+ *  settings reads per send on the live store). Lives for ONE synchronous call: it holds
  *  no writes, and is dropped in `finally`, so nothing can see it go stale. */
 interface ContextMemo {
   settings?: MemorySettings;
@@ -185,6 +186,9 @@ interface ContextMemo {
   owners: Map<string, { owner_kind: string; owner_id: string }>;
   granted: Set<string>;
   references: Map<string, MemoryReferenceSet | undefined>;
+  members: Map<string, boolean>;
+  sourceProjects: Map<string, string[]>;
+  lights: Map<string, SourceLight | undefined>;
 }
 
 /** Canonical gateway memory. Account directories are import sources, never replicas. */
@@ -193,6 +197,7 @@ export class MemoryStore {
   readonly access: MemoryAccessStore;
   readonly documents:MemoryDocuments;
   private memo?: ContextMemo;
+  private readonly meta: MemorySourceMeta;
   /** Inserts since the last trim of memory_contexts; the first insert after
    *  boot trims, then every CONTEXT_TRIM_EVERY-th. */
   private contextInserts = 0;
@@ -222,8 +227,10 @@ export class MemoryStore {
       (pid,sid)=>this.resolver?.recipients(pid,sid||undefined)||[{kind:'execution',id:pid}]);
     this.documents=new MemoryDocuments(this.db,this,stateDir);
     this.applyOwnershipMappings();
+    this.meta=new MemorySourceMeta(this.db,join(stateDir,'memory.sqlite'));
   }
   close() {
+    this.meta.close();
     this.documents.close();
     this.db.close();
   }
@@ -268,9 +275,36 @@ export class MemoryStore {
   /** access.eligible() re-reads the subject and its grants per row; a subject
    *  with no grant row at all is never eligible, so skip it from the memo. */
   private eligible(selection:MemorySubject,pid:string,sid:string):MemoryGrant|undefined {
-    if(this.memo&&!this.memo.granted.has(selection.kind+'\0'+selection.id))return;
+    // recipients() still runs: an unknown project or conversation must fail here too.
+    if(this.memo&&!this.memo.granted.has(selection.kind+'\0'+selection.id)){this.recipients({projectId:pid,sessionId:sid});return;}
     return this.access.eligible(selection,pid,sid);
   }
+  private spaceGrant(subject:MemorySubject,owner:MemoryOwner,spaceId:string):boolean {
+    if(this.memo&&!this.memo.granted.has(subject.kind+'\0'+subject.id))return false;
+    return this.access.grants(subject).some(g=>g.active&&g.recipient.kind==='space'&&g.recipient.id===spaceId&&g.owner.kind===owner.kind&&g.owner.id===owner.id);
+  }
+  private memberOf(pid:string,sid:string,spaceId:string):boolean {
+    if(!this.memo)return !!this.resolver?.memberOf(pid,sid,spaceId);
+    const key=pid+'\0'+sid+'\0'+spaceId;let hit=this.memo.members.get(key);
+    if(hit===undefined)this.memo.members.set(key,hit=!!this.resolver?.memberOf(pid,sid,spaceId));
+    return hit;
+  }
+  private sourceProjects(pid:string):string[] {
+    if(!this.memo)return this.resolver?.sourceProjects(pid)||[];
+    let hit=this.memo.sourceProjects.get(pid);
+    if(!hit)this.memo.sourceProjects.set(pid,hit=this.resolver?.sourceProjects(pid)||[]);
+    return hit;
+  }
+  /** source() without its text, for the access rules. */
+  sourceLight(id:string):SourceLight|undefined {
+    if(this.memo?.lights.has(id))return this.memo.lights.get(id);
+    // Not copied yet while the index is being built: read that one row.
+    const light=this.projectSource<SourceLight>(this.meta.get(id)||this.decode<KnowledgeSource>(this.db.prepare('SELECT data FROM memory_sources WHERE id=?').get(id)));
+    this.memo?.lights.set(id,light);return light;
+  }
+  /** Many reads as one: one project snapshot, each lookup made once. Synchronous,
+   *  and nothing may be written inside it. */
+  withReads<T>(work:()=>T):T {return this.withScope(()=>this.withMemo(work));}
   private resolve(pid:string,sid?:string):ProjectContext|undefined {
     if(!this.resolver)return;
     if(!this.memo)return this.resolver.resolve(pid,sid);
@@ -283,10 +317,10 @@ export class MemoryStore {
     for(const r of this.db.prepare('SELECT subject_kind,subject_id,owner_kind,owner_id FROM memory_owners').all() as {subject_kind:string;subject_id:string;owner_kind:string;owner_id:string}[])
       owners.set(r.subject_kind+'\0'+r.subject_id,{owner_kind:r.owner_kind,owner_id:r.owner_id});
     const granted=new Set((this.db.prepare('SELECT DISTINCT subject_kind,subject_id FROM memory_grants').all() as {subject_kind:string;subject_id:string}[]).map(r=>r.subject_kind+'\0'+r.subject_id));
-    this.memo={prefs:new Map(),recipients:new Map(),resolved:new Map(),entries:new Map(),owners,granted,references:new Map()};
+    this.memo={prefs:new Map(),recipients:new Map(),resolved:new Map(),entries:new Map(),owners,granted,references:new Map(),members:new Map(),sourceProjects:new Map(),lights:new Map()};
     try{return work();}finally{this.memo=undefined;}
   }
-  private projectSource(source: KnowledgeSource | undefined): KnowledgeSource | undefined {
+  private projectSource<T extends Pick<KnowledgeSource,'id'|'projectId'|'sessionId'|'spaceId'>=KnowledgeSource>(source: T | undefined): T | undefined {
     if (!source) return;
     const mapped=this.owner('source',source.id);
     return mapped?.owner_kind==='space'?{...source,spaceId:String(mapped.owner_id),projectId:'',sessionId:undefined}:mapped?.owner_kind==='execution'?{...source,spaceId:undefined,projectId:String(mapped.owner_id)}:source;
@@ -317,7 +351,7 @@ export class MemoryStore {
       const current=this.get(subject.id),entry=version?this.revisions(subject.id).find(e=>String(e.revision)===version):current;
       return entry&&current?{sessionId:entry.scope==='conversation'?entry.sessionId:undefined,owner:this.ownerOf(current),version:String(entry.revision),available:entry.status==='confirmed'&&current.status==='confirmed'}:undefined;
     }
-    const current=this.source(subject.id),source=version?this.sourceVersion(subject.id,version):current;
+    const current=this.sourceLight(subject.id),source=version?this.sourceVersion(subject.id,version):current;
     return source&&current?{sessionId:source.sessionId,owner:this.ownerOf(current),version:source.versionId||source.hash,available:!current.excluded&&!source.excluded}:undefined;
   }
   private validate(raw: Partial<MemoryEntry>): void {
@@ -627,11 +661,11 @@ export class MemoryStore {
     const legacyRecipients=this.recipients(q).filter(r=>r.kind==='execution').map(r=>r.id);
     if(e.scope==='shared'&&e.sharedProjectIds.some(id=>legacyRecipients.includes(id)))return true;
     if(q.projectId&&this.eligible({kind:'entry',id:e.id},q.projectId,q.sessionId||''))return true;
-    if(q.spaceId&&this.access.grants({kind:'entry',id:e.id}).some(g=>g.active&&g.recipient.kind==='space'&&g.recipient.id===q.spaceId&&g.owner.kind===owner.kind&&g.owner.id===owner.id))return true;
+    if(q.spaceId&&this.spaceGrant({kind:'entry',id:e.id},owner,q.spaceId))return true;
     return !!this.selected({kind:'entry',id:e.id,version:String(e.revision)},q);
   }
   private sourceProblem(e:MemoryEntry):string|undefined {
-    for(const ref of e.sources){if(!ref.id)continue;const source=this.source(ref.id);if(!source||source.excluded)return 'Source excluded or removed';if((ref.hash&&ref.hash!==source.hash)||(ref.versionId&&ref.versionId!==source.versionId))return 'Source changed; review required';}
+    for(const ref of e.sources){if(!ref.id)continue;const source=this.sourceLight(ref.id);if(!source||source.excluded)return 'Source excluded or removed';if((ref.hash&&ref.hash!==source.hash)||(ref.versionId&&ref.versionId!==source.versionId))return 'Source changed; review required';}
     return;
   }
   /** Write authority is ownership, never a read grant or a selected reference. */
@@ -826,7 +860,7 @@ export class MemoryStore {
    *  as a separate ingest() would. Synchronous: never hold it across an await.
    *  With `budgetMs` it stops after the row that crosses the budget (at least
    *  one row) and returns results for the rows it wrote, in order: an unchanged
-   *  row costs ~0.1 ms, a changed one ~50 ms (the FTS delete scans by `id`). */
+   *  row costs ~0.1 ms, a new or changed one a few times that. */
   ingestMany(inputs:Omit<KnowledgeSource,'id'|'hash'|'excluded'>[],budgetMs=Infinity):({source:KnowledgeSource;created:boolean;changed:boolean}|{error:Error})[]{
     if(!inputs.length)return [];
     const started=performance.now();
@@ -875,14 +909,14 @@ export class MemoryStore {
         .prepare('INSERT OR IGNORE INTO memory_source_versions VALUES(?,?,?)')
         .run(source.id, source.versionId||source.hash, JSON.stringify(source));
       if (previous?.hash === digest&&previous.versionId===source.versionId) return { source: previous, created: false, changed: false };
+      // A brand-new source has no text to take out (0); textRow() is read before the write.
+      const textRow = previous ? this.meta.textRow(source.id) : 0;
       this.db
         .prepare(
           'INSERT INTO memory_sources VALUES(?,?,?,?,?) ON CONFLICT(source_key) DO UPDATE SET data=excluded.data',
         )
         .run(source.id, source.key, source.projectId, source.excluded ? 1 : 0, JSON.stringify(source));
-      this.db.prepare('DELETE FROM source_fts WHERE id=?').run(source.id);
-      if (!source.excluded)
-        this.db.prepare('INSERT INTO source_fts VALUES(?,?,?)').run(source.id, source.title, source.content);
+      this.meta.setText(source.id, textRow, source.excluded ? undefined : source);
       return { source, created: !previous, changed: !!previous };
   }
   excludeSource(id: string, excluded: boolean) {
@@ -890,16 +924,16 @@ export class MemoryStore {
     if (!s) throw new Error('Source not found');
     s.excluded = excluded;
     this.transaction(() => {
+      const textRow = this.meta.textRow(id);
       this.db
         .prepare('UPDATE memory_sources SET excluded=?,data=? WHERE id=?')
         .run(excluded ? 1 : 0, JSON.stringify(s), id);
-      this.db.prepare('DELETE FROM source_fts WHERE id=?').run(id);
-      if (!excluded) this.db.prepare('INSERT INTO source_fts VALUES(?,?,?)').run(id, s.title, s.content);
+      this.meta.setText(id, textRow, excluded ? undefined : s);
     });
     this.documents.setExcluded(id,excluded);
     return s;
   }
-  sourceVisible(s:KnowledgeSource,q:MemoryQuery):boolean {
+  sourceVisible(s:SourceLight,q:MemoryQuery):boolean {
     if(!q.projectId&&!q.spaceId)return q.access!=='context';
     if(s.spaceId&&this.resolver&&!this.resolver.spacesEnabled())return false;
     const owner=this.ownerOf(s);
@@ -908,16 +942,20 @@ export class MemoryStore {
     // The operator's Space library can browse sources of exact member conversations.
     // Agent retrieval still requires ownership or a grant.
     if(q.access!=='context'){
-      if(q.spaceId&&s.sessionId&&this.resolver?.memberOf(s.projectId,s.sessionId,q.spaceId))return true;
-      if(q.projectId&&!q.sessionId&&this.resolver?.sourceProjects(q.projectId).includes(s.projectId))return true;
+      if(q.spaceId&&s.sessionId&&this.memberOf(s.projectId,s.sessionId,q.spaceId))return true;
+      if(q.projectId&&!q.sessionId&&this.sourceProjects(q.projectId).includes(s.projectId))return true;
     }
     if(q.projectId&&this.eligible({kind:'source',id:s.id},q.projectId,q.sessionId||''))return true;
-    if(q.spaceId&&this.access.grants({kind:'source',id:s.id}).some(g=>g.active&&g.recipient.kind==='space'&&g.recipient.id===q.spaceId&&g.owner.kind===owner.kind&&g.owner.id===owner.id))return true;
+    if(q.spaceId&&this.spaceGrant({kind:'source',id:s.id},owner,q.spaceId))return true;
     return !!this.selected({kind:'source',id:s.id,version:s.versionId||s.hash},q);
   }
-  sourceContextProblem(s:KnowledgeSource,q:MemoryQuery):string|undefined {
-    const current=this.source(s.id),settings=this.settings(),prefs=q.projectId?this.preferences(q.projectId,q.sessionId||''):{};
+  sourceContextProblem(s:SourceLight,q:MemoryQuery):string|undefined {
+    const current=this.sourceLight(s.id);
     if(!current||current.excluded||s.excluded)return 'Source excluded or removed';
+    return this.sourceScopeProblem(s,q);
+  }
+  private sourceScopeProblem(s:SourceLight,q:MemoryQuery):string|undefined {
+    const settings=this.settings(),prefs=q.projectId?this.preferences(q.projectId,q.sessionId||''):{};
     if(s.document&&this.resolver&&!this.resolver.spacesEnabled())return 'Document retrieval disabled';
     if(prefs.excludedIds?.includes(s.id))return 'Source excluded from this conversation';
     if(!this.sourceVisible(s,{...q,access:'context'}))return 'Source evidence is outside this conversation’s context scope';
@@ -928,14 +966,37 @@ export class MemoryStore {
     if((s.spaceId&&settings.excludedSpaces.includes(s.spaceId))||(scope?.spaceId&&settings.excludedSpaces.includes(scope.spaceId)))return 'Project space excluded';
     if(!settings.crossProject&&!this.local(this.ownerOf(s),q)&&!this.selected({kind:'source',id:s.id,version:s.versionId||s.hash},q)?.allowCrossProjectForTurn)return 'Cross-project retrieval disabled';
   }
-  sources(q:MemoryQuery={},includeExcluded=false){return this.withScope(()=>this.sourcesInside(q,includeExcluded));}
+  sources(q:MemoryQuery={},includeExcluded=false){return this.withReads(()=>this.sourcesInside(q,includeExcluded));}
+  /** The visibility rule, asked once per group of sources it cannot tell apart
+   *  and once per source for `special` ones: those with an owner mapping, a
+   *  grant, a place in this turn's references or in the exclusion list. */
+  private sourceRule(q:MemoryQuery) {
+    const memo=this.memo!,special=new Set<string>(),answers=new Map<string,boolean>();
+    for(const key of [...memo.owners.keys(),...memo.granted])if(key.startsWith('source\0'))special.add(key.slice(7));
+    if(q.projectId&&q.sessionId)for(const s of this.access.references(q.projectId,q.sessionId,q.requestId)?.selections||[])if(s.kind==='source')special.add(s.id);
+    if(q.eligibleOnly&&q.projectId)for(const id of this.preferences(q.projectId,q.sessionId||'').excludedIds||[])special.add(id);
+    const ask=(s:SourceLight)=>(q.omitFileDocuments!=='true'||!s.document)&&this.sourceVisible(s,q)&&(!q.eligibleOnly||!s.excluded&&!this.sourceScopeProblem(s,q));
+    const group=(s:Omit<SourceLight,'id'|'hash'|'excluded'>,excluded:boolean)=>{const key=sourceGroupKey(s);let answer=answers.get(key);if(answer===undefined)answers.set(key,answer=ask({id:'',hash:'',projectId:s.projectId,sessionId:s.sessionId||undefined,spaceId:s.spaceId||undefined,document:s.document||undefined,excluded}));return answer;};
+    return {special,group,row:(s:SourceRow)=>special.has(s.id)?ask(this.projectSource<SourceRow>(s)!):group(s,s.excluded)};
+  }
+  /** Every visible source as groups plus single rows, and how many there are. */
+  private visibleSources(q:MemoryQuery,excluded:boolean) {
+    const rule=this.sourceRule(q),groups=this.meta.groups(excluded).filter(g=>rule.group(g,excluded)),keys=new Set(groups.map(sourceGroupKey));
+    const special=this.meta.many([...rule.special]).filter(s=>s.excluded===excluded),rows=special.filter(rule.row);
+    const total=groups.reduce((n,g)=>n+g.n,0)-special.filter(s=>keys.has(sourceGroupKey(s))).length+rows.length;
+    return {groups,rows,special:special.map(s=>s.id),total};
+  }
   private sourcesInside(q: MemoryQuery = {}, includeExcluded = false) {
-    const offset=Math.max(0,Number(q.offset)||0),limit=Math.max(1,Math.min(200,Number(q.limit)||50)),term=includeExcluded?'':fts(q.query||'');
-    const sql=term?'SELECT s.data FROM source_fts JOIN memory_sources s ON s.id=source_fts.id WHERE source_fts MATCH ? AND s.excluded=?':'SELECT s.data FROM memory_sources s WHERE s.excluded=?';
-    const rows=this.db.prepare(sql).all(...(term?[term,includeExcluded?1:0]:[includeExcluded?1:0])).map(row=>this.projectSource(this.decode<KnowledgeSource>(row))!)
-      .filter(s=>(q.omitFileDocuments!=='true'||!s.document)&&this.sourceVisible(s,q)&&(!q.eligibleOnly||!this.sourceContextProblem(s,q))&&(!includeExcluded||!q.query||normalize(s.title+' '+s.content).includes(normalize(q.query))))
-      .sort((a,b)=>b.at-a.at);
-    return {items:rows.slice(offset,offset+limit),total:rows.length};
+    const offset=Math.max(0,Number(q.offset)||0),limit=Math.max(1,Math.min(200,Number(q.limit)||50)),term=includeExcluded?'':fts(q.query||''),
+      needle=includeExcluded&&q.query?normalize(q.query):'',indexing=this.meta.indexing?{indexing:true}:{};
+    const order=(a:{at:number;seq:number},b:{at:number;seq:number})=>b.at-a.at||a.seq-b.seq,page=(ids:{id:string}[])=>ids.slice(offset,offset+limit).map(s=>this.source(s.id)!);
+    if(term){const rule=this.sourceRule(q),rows=this.meta.matching(term,false).filter(rule.row).sort((a,b)=>b.at-a.at);return {items:page(rows),total:rows.length,...indexing};}
+    const found=this.visibleSources(q,includeExcluded);
+    const ids=!needle&&offset>=found.total?[]:[...this.meta.newest(found.groups,found.special,needle?found.total:offset+limit),...found.rows].sort(order);
+    if(!needle)return {items:page(ids),total:found.total,...indexing};
+    // Excluded sources are not in the text index: read the visible ones, usually a handful.
+    const rows=ids.map(s=>this.source(s.id)!).filter(s=>normalize(s.title+' '+s.content).includes(needle));
+    return {items:rows.slice(offset,offset+limit),total:rows.length,...indexing};
   }
   proposeSource(id: string, patch: Partial<MemoryEntry> = {}, actor = 'operator') {
     const s = this.source(id);
@@ -1141,22 +1202,25 @@ export class MemoryStore {
       .map((x) => this.decode<Record<string, unknown>>(x)!);
   }
   stats(q:MemoryQuery = {}) {
-    if(q.projectId||q.spaceId||q.sessionId)return this.withScope(()=>{
+    const indexing=this.meta.indexing?{indexing:true}:{};
+    if(q.projectId||q.spaceId||q.sessionId)return this.withReads(()=>{
       const scope={projectId:q.projectId,spaceId:q.spaceId,sessionId:q.sessionId},where:string[]=[],args:string[]=[];
       if(q.projectId){where.push('project_id=?');args.push(q.projectId);}
       if(q.sessionId){where.push('session_id=?');args.push(q.sessionId);}
-      if(q.spaceId){where.push("json_extract(data,'$.scope.spaceId')=?");args.push(q.spaceId);}
-      return {entries:MEMORY_STATES.map(status=>({status,count:this.search({...scope,status,limit:1}).total})),
-        sources:this.sources({...scope,limit:1}).total,
-        contexts:Number(this.db.prepare('SELECT COUNT(*) count FROM memory_contexts WHERE '+where.join(' AND ')).get(...args)?.count||0),settings:this.settings()};
+      if(q.spaceId){where.push('id IN (SELECT id FROM memory_context_spaces WHERE space_id=?)');args.push(q.spaceId);}
+      const counts=new Map<string,number>();
+      for(const row of this.db.prepare('SELECT status,data FROM memory_entries'+(q.sessionId?" WHERE json_extract(data,'$.sessionId')=?":'')).all(...(q.sessionId?[q.sessionId]:[])))
+        if(this.visible(this.projectEntry(this.decode<MemoryEntry>(row))!,scope))counts.set(String(row.status),(counts.get(String(row.status))||0)+1);
+      return {entries:MEMORY_STATES.map(status=>({status,count:counts.get(status)||0})),
+        sources:this.visibleSources(scope,false).total,
+        contexts:Number(this.db.prepare('SELECT COUNT(*) count FROM memory_contexts WHERE '+where.join(' AND ')).get(...args)?.count||0),settings:this.settings(),...indexing};
     });
     return {
       entries: this.db.prepare('SELECT status,COUNT(*) count FROM memory_entries GROUP BY status').all(),
-      sources: Number(
-        this.db.prepare('SELECT COUNT(*) count FROM memory_sources WHERE excluded=0').get()?.count || 0,
-      ),
+      sources: this.meta.groups(false).reduce((n, g) => n + g.n, 0),
       contexts: Number(this.db.prepare('SELECT COUNT(*) count FROM memory_contexts').get()?.count || 0),
       settings: this.settings(),
+      ...indexing,
     };
   }
   importPackage(bundle: { entries: MemoryEntry[]; sources?: unknown[]; links?: unknown[];grants?:MemoryGrant[] }) {
