@@ -9,6 +9,7 @@ import {
   HttpCode,
   HttpException,
   Inject,
+  NotFoundException,
   Optional,
   Post,
   Query,
@@ -29,6 +30,7 @@ import {
 } from './memory-store.js';
 import { EXTRACTION_LIMITS } from './memory-documents.js';
 import { MemorySources, cleanMemorySource } from './memory-sources.js';
+import { ImportRunning, MemoryImports, type ImportRequest } from './memory-import.js';
 import { trustedMcpVia, type X056Auth } from './mcp-via.js';
 import { OAUTH_STORE } from './oauth.controller.js';
 import type { OAuthStore } from './oauth.js';
@@ -45,6 +47,15 @@ export class MemoryController {
   ) {}
   private store() {
     return this.manager.memory();
+  }
+  private imports?: MemoryImports;
+  private importer(req?: Request): MemoryImports {
+    if (req?.headers['x-x056-caller'] != null || (req && trustedMcpVia(req)))
+      throw new ForbiddenException({ error: 'operator_only', message: 'Memory imports are started from the panel' });
+    return (this.imports ??= new MemoryImports(this.manager, () => this.store(), this.state));
+  }
+  onModuleDestroy() {
+    this.imports?.stop();
   }
   private call<T>(fn: () => T): T {
     try {
@@ -461,6 +472,29 @@ export class MemoryController {
       for (const projectId of projects) out.push({ projectId, ...(await service.ingestProject(projectId, b)) });
       return out;
     });
+  }
+  /** Import as a background job: the answer comes at once, the panel polls. */
+  @Post('import-jobs') @HttpCode(202) startImport(@Body() b: ImportRequest, @Req() req?: Request) {
+    return this.call(() => {
+      const imports = this.importer(req);
+      try {
+        return imports.start(b);
+      } catch (e) {
+        if (e instanceof ImportRunning) throw new ConflictException({ error: 'import_running', message: e.message, job: e.job });
+        throw e;
+      }
+    });
+  }
+  @Get('import-jobs') importJobs(@Query('id') id?: string, @Req() req?: Request) {
+    const imports = this.importer(req);
+    return id === undefined ? imports.list() : this.knownImport(imports.get(id));
+  }
+  @Post('import-jobs/cancel') @HttpCode(200) cancelImport(@Body() b: { id: string }, @Req() req?: Request) {
+    return this.knownImport(this.importer(req).cancel(b?.id));
+  }
+  private knownImport<T>(job: T | undefined): T {
+    if (!job) throw new NotFoundException('The gateway restarted. Run the import again; finished items are skipped.');
+    return job;
   }
   @Get('context') context(
     @Query('projectId') pid: string,

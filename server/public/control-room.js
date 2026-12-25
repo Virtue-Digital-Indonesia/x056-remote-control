@@ -1895,7 +1895,7 @@ window.createControlRoom = function (engine) {
     memoryTimer;
   workspace.insertAdjacentHTML(
     'beforeend',
-    `<div id="crMemory" class="cr-page" hidden><div class="cr-heading"><div><div class="cr-eyebrow">SHARED KNOWLEDGE</div><h1>Memory</h1><p>Decisions and context that travel with your work.</p></div><div class="workspace-actions"><button id="memoryMore" class="cr-icon" aria-label="Memory tools">${ic('more')}</button><button id="memoryImport" class="cr-secondary">Import sources</button><button id="memoryNew" class="cr-primary">${ic('plus')} New memory</button></div></div><div id="memoryStats" class="memory-stats"></div><div class="cr-tabs memory-tabs" role="group" aria-label="Memory view"><button data-memory-tab="knowledge" class="selected">Memory</button><button data-memory-tab="inbox">Inbox <span id="memoryInboxCount"></span></button><button data-memory-tab="sources">Sources</button></div><div class="memory-filters"><label class="cr-search">${ic('search')}<input id="memorySearch" type="search" placeholder="Search knowledge and decisions" aria-label="Search memory"></label><select id="memoryProject" aria-label="Memory project"></select><select id="memoryKind" aria-label="Memory type"><option value="">All types</option>${memoryKinds.map((k) => `<option>${k}</option>`).join('')}</select><select id="memoryProvider" aria-label="Memory provider"><option value="">Both providers</option><option value="codex">ChatGPT / Codex</option><option value="claude">Claude</option></select><button id="memorySharedChip" class="cr-secondary memory-chip" aria-pressed="false">${ic('share')}<span>Shared with us</span></button><button id="memoryFilters" class="cr-secondary">Filters</button></div><div id="memoryExtra" class="memory-filters" hidden><select id="memoryConversation" aria-label="Memory conversation"><option value="">All conversations</option></select><select id="memoryStatus" aria-label="Memory status"><option value="confirmed">Confirmed</option><option value="archived">Archived</option><option value="deleted">Trash</option><option value="superseded">Superseded</option></select><select id="memoryScope" aria-label="Memory sharing scope"><option value="">All scopes</option><option value="conversation">Conversation</option><option value="project">Work / Chat</option><option value="space">Primary Project</option><option value="shared">Shared projects</option><option value="global">Workspace</option></select><input id="memoryTag" type="search" placeholder="Filter by tag" aria-label="Memory tag"><label class="workspace-check"><input type="checkbox" id="memoryExcluded">Excluded sources</label></div><div id="memoryBulk" class="workspace-bulk" hidden><strong></strong><button data-memory-bulk="confirmed">Confirm</button><button data-memory-bulk="archived">Archive</button><button data-memory-bulk="deleted">Move to trash</button><button data-memory-merge>Merge</button><button data-memory-clear>Clear</button></div><p id="memoryNotice" class="cr-note"></p><div id="memoryFileActions" class="workspace-actions" hidden><button id="memoryUploadFiles" class="cr-secondary">Upload files</button><button id="memoryChooseFiles" class="cr-secondary">Choose from Files</button></div><div id="memoryDocumentJobs"></div><div id="memoryItems" aria-live="polite"></div><div id="memoryPages" class="memory-pagination"></div></div>`,
+    `<div id="crMemory" class="cr-page" hidden><div class="cr-heading"><div><div class="cr-eyebrow">SHARED KNOWLEDGE</div><h1>Memory</h1><p>Decisions and context that travel with your work.</p></div><div class="workspace-actions"><button id="memoryMore" class="cr-icon" aria-label="Memory tools">${ic('more')}</button><button id="memoryImport" class="cr-secondary">Import memories</button><button id="memoryNew" class="cr-primary">${ic('plus')} New memory</button></div></div><div id="memoryStats" class="memory-stats"></div><div class="cr-tabs memory-tabs" role="group" aria-label="Memory view"><button data-memory-tab="knowledge" class="selected">Memory</button><button data-memory-tab="inbox">Inbox <span id="memoryInboxCount"></span></button><button data-memory-tab="sources">Sources</button></div><div class="memory-filters"><label class="cr-search">${ic('search')}<input id="memorySearch" type="search" placeholder="Search knowledge and decisions" aria-label="Search memory"></label><select id="memoryProject" aria-label="Memory project"></select><select id="memoryKind" aria-label="Memory type"><option value="">All types</option>${memoryKinds.map((k) => `<option>${k}</option>`).join('')}</select><select id="memoryProvider" aria-label="Memory provider"><option value="">Both providers</option><option value="codex">ChatGPT / Codex</option><option value="claude">Claude</option></select><button id="memorySharedChip" class="cr-secondary memory-chip" aria-pressed="false">${ic('share')}<span>Shared with us</span></button><button id="memoryFilters" class="cr-secondary">Filters</button></div><div id="memoryExtra" class="memory-filters" hidden><select id="memoryConversation" aria-label="Memory conversation"><option value="">All conversations</option></select><select id="memoryStatus" aria-label="Memory status"><option value="confirmed">Confirmed</option><option value="archived">Archived</option><option value="deleted">Trash</option><option value="superseded">Superseded</option></select><select id="memoryScope" aria-label="Memory sharing scope"><option value="">All scopes</option><option value="conversation">Conversation</option><option value="project">Work / Chat</option><option value="space">Primary Project</option><option value="shared">Shared projects</option><option value="global">Workspace</option></select><input id="memoryTag" type="search" placeholder="Filter by tag" aria-label="Memory tag"><label class="workspace-check"><input type="checkbox" id="memoryExcluded">Excluded sources</label></div><div id="memoryBulk" class="workspace-bulk" hidden><strong></strong><button data-memory-bulk="confirmed">Confirm</button><button data-memory-bulk="archived">Archive</button><button data-memory-bulk="deleted">Move to trash</button><button data-memory-merge>Merge</button><button data-memory-clear>Clear</button></div><p id="memoryNotice" class="cr-note"></p><div id="memoryFileActions" class="workspace-actions" hidden><button id="memoryUploadFiles" class="cr-secondary">Upload files</button><button id="memoryChooseFiles" class="cr-secondary">Choose from Files</button></div><div id="memoryDocumentJobs"></div><div id="memoryItems" aria-live="polite"></div><div id="memoryPages" class="memory-pagination"></div></div>`,
   );
   primaryNav.insertAdjacentHTML(
     'beforeend',
@@ -1904,6 +1904,22 @@ window.createControlRoom = function (engine) {
   const memorySpaces=()=>window.rcProjectSpaces?.enabled()?window.rcProjectSpaces.list():[];
   const memoryOwner=(id)=>id?.startsWith('space_')?{spaceId:id}:{projectId:id};
   const memoryProjectName = (id) => memorySpaces().find(p=>p.id===id)?.name||engine.state().projects.find((p) => p.id === id)?.name || 'Workspace';
+  /** The Project a memory came from, when the list shows it only because it was
+   *  shared with the Project on screen; '' for its own. */
+  function memorySharedFrom(e) {
+    const here = $('memoryProject').value,
+      owner = e.spaceId || e.projectId;
+    if (!here || !owner || owner === here || e.scope === 'global') return '';
+    const holds = (s, pid, sid) => (s.members || []).some((m) => m.projectId === pid && (!sid || m.sessionId === sid)) || (s.workProjects || []).some((w) => w.id === pid && w.wholeProject);
+    // A Work project or Chat reads its own Project's memories; nothing was shared.
+    if (e.spaceId && !here.startsWith('space_') && memorySpaces().some((s) => s.id === e.spaceId && holds(s, here))) return '';
+    const from = e.spaceId ? null : memorySpaces().find((s) => holds(s, e.projectId, e.sessionId)) || memorySpaces().find((s) => holds(s, e.projectId));
+    return from && from.id !== here ? from.name : memoryProjectName(owner);
+  }
+  const memoryOrigin = (e) => {
+    const from = memorySharedFrom(e), name = memoryProjectName(e.spaceId || e.projectId);
+    return from ? `<span class="memory-shared-from">Shared from ${esc(from)}</span>${from === name ? '' : ' · ' + esc(name)}` : esc(name);
+  };
   const memoryDate = (value) => (value ? new Date(value).toLocaleString() : '');
   const memoryRequestApi = (path, body) => workspaceRequest('memory/' + path, body);
   function memoryOptions(selected = '', all = true) {
@@ -2028,7 +2044,7 @@ window.createControlRoom = function (engine) {
       rows
         .map(
           (e) =>
-            `<article class="memory-row"><input type="checkbox" data-memory-select="${esc(e.id)}" aria-label="Select ${esc(e.title)}"><button class="memory-row-main" data-memory-open="${esc(e.id)}"><span class="memory-row-top"><strong>${esc(e.title)}</strong>${e.pinned ? ic('pin') : ''}<span class="memory-kind">${esc(e.kind)}</span></span><span class="memory-excerpt">${esc(e.summary || e.content.slice(0, 200))}</span><span class="memory-meta">${esc(memoryProjectName(e.spaceId||e.projectId))} · ${esc(e.scope === 'global' ? 'Workspace' : e.scope)} · ${esc(e.providers.map(providerName).join(' + '))} · v${e.revision}${e.tags.length ? ' · ' + esc(e.tags.map((t) => '#' + t).join(' ')) : ''}</span>${e.staleReason || e.expired ? `<span class="memory-warning">${esc(e.staleReason || 'Expired')}</span>` : ''}</button><span class="memory-row-end"><time title="${esc(memoryDate(e.updatedAt))}">${esc(relativeDate(new Date(e.updatedAt).toISOString()))}</time>${e.status === 'proposed' ? `<button class="cr-secondary" data-memory-confirm="${esc(e.id)}">Review</button>` : ''}</span></article>`,
+            `<article class="memory-row"><input type="checkbox" data-memory-select="${esc(e.id)}" aria-label="Select ${esc(e.title)}"><button class="memory-row-main" data-memory-open="${esc(e.id)}"><span class="memory-row-top"><strong>${esc(e.title)}</strong>${e.pinned ? ic('pin') : ''}<span class="memory-kind">${esc(e.kind)}</span></span><span class="memory-excerpt">${esc(e.summary || e.content.slice(0, 200))}</span><span class="memory-meta">${memoryOrigin(e)} · ${esc(e.scope === 'global' ? 'Workspace' : e.scope)} · ${esc(e.providers.map(providerName).join(' + '))} · v${e.revision}${e.tags.length ? ' · ' + esc(e.tags.map((t) => '#' + t).join(' ')) : ''}</span>${e.staleReason || e.expired ? `<span class="memory-warning">${esc(e.staleReason || 'Expired')}</span>` : ''}</button><span class="memory-row-end"><time title="${esc(memoryDate(e.updatedAt))}">${esc(relativeDate(new Date(e.updatedAt).toISOString()))}</time>${e.status === 'proposed' ? `<button class="cr-secondary" data-memory-confirm="${esc(e.id)}">Review</button>` : ''}</span></article>`,
         )
         .join('') ||
       memoryEmpty(memoryTab === 'inbox' ? 'Nothing waiting for review' : 'No memories in this view')
@@ -2164,7 +2180,7 @@ window.createControlRoom = function (engine) {
     openMenu(e.currentTarget, [
       { label: 'Memory settings', icon: 'gear', run: ()=>settings('memory') },
       { label: 'Context history', icon: 'history', run: ()=>{memoryTab='activity';memoryOffset=0;loadMemory();} },
-      { label: 'Import sources', icon: 'up', run: importMemorySources },
+      { label: 'Import memories', icon: 'up', run: importMemorySources },
       { label: 'Add a document', icon: 'file', run: memoryDocument },
       { label: 'Export memory', icon: 'down', run: exportMemory },
       { label: 'Import memory export', icon: 'up', run: importMemoryPackage },
@@ -2976,75 +2992,253 @@ window.createControlRoom = function (engine) {
       }
     };
   }
-  function importMemorySources() {
+  // ---- Import memories: the work runs as a job on the gateway; this only
+  // starts it and follows it, so closing the dialog changes nothing.
+  let importFollowing = '', // the job id being followed
+    importTimer = 0,
+    importView = null; // the open dialog: {show(job), lost(message), note(text)}
+  const importLost = 'The gateway restarted. Run the import again; finished items are skipped.';
+  const memoryPageOpen = () => !$('crMemory').hidden && !!$('crMemory').offsetParent;
+  const plural = (n, one, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+  function importResult(job) {
+    const t = job.totals,
+      parts = [];
+    if (job.mode === 'share') {
+      parts.push(t.shared ? `${plural(t.shared, 'memory', 'memories')} shared` : 'No new memories to share');
+      if (t.alreadyThere) parts.push(`${t.alreadyThere.toLocaleString()} already there`);
+      if (t.stoppedEarlier) parts.push(`${t.stoppedEarlier.toLocaleString()} left out because you stopped sharing ${t.stoppedEarlier === 1 ? 'it' : 'them'} before`);
+      if (t.heldBack) parts.push(`${t.heldBack.toLocaleString()} not shared: ${t.heldBack === 1 ? 'it looks like it contains' : 'they look like they contain'} a password`);
+    } else {
+      if (t.filesImported) parts.push(`${plural(t.filesImported, 'memory', 'memories')} added from Claude memory files`);
+      parts.push(t.sourcesNew ? plural(t.sourcesNew, 'new source') : 'No new sources');
+      if (t.sourcesUpdated) parts.push(`${t.sourcesUpdated.toLocaleString()} updated`);
+      if (t.unchanged) parts.push(`${t.unchanged.toLocaleString()} already there`);
+    }
+    if (t.filesForReview) {
+      const one = t.filesForReview === 1, n = t.filesWithCredentials;
+      parts.push(`${plural(t.filesForReview, 'file needs', 'files need')} your review` + (!n ? '' : n === t.filesForReview ? (one ? ': it looks like it contains a password' : ': they look like they contain passwords') : `: ${n} of them ${n === 1 ? 'looks like it contains a password' : 'look like they contain passwords'}`));
+    }
+    return parts.join(', ') + '.';
+  }
+  async function followImport() {
+    clearTimeout(importTimer);
+    const id = importFollowing;
+    if (!id) return;
+    let wait = 1000;
+    try {
+      const { jobs } = await memoryRequestApi('import-jobs'),
+        job = jobs.find((j) => j.id === id);
+      if (id !== importFollowing) return;
+      if (!job) {
+        importFollowing = '';
+        if (importView) importView.lost(importLost);
+        else toast(importLost);
+        return;
+      }
+      importView?.show(job);
+      if (job.status !== 'running') {
+        importFollowing = '';
+        if (!importView) toast(job.status === 'done' ? importResult(job) : job.status === 'cancelled' ? 'Import cancelled.' : 'The import stopped: ' + (job.errors.at(-1) || 'unknown error'));
+        if (memoryPageOpen()) loadMemory();
+        return;
+      }
+    } catch {
+      // A deploy or a slow answer: the job may well be running still.
+      importView?.note('Waiting for the gateway to answer…');
+      wait = 3000;
+    }
+    // Followed while someone can see it; opening the dialog picks it up again.
+    if (importView || memoryPageOpen()) importTimer = setTimeout(followImport, wait);
+  }
+  /** Review what an import left as proposals. They belong to the Project they came
+   *  from, so the Inbox opens for the whole workspace. */
+  async function openMemoryInbox() {
+    try {
+      if (window.rcWorkspace?.ready()) await window.rcWorkspace.navigate('/memory');
+      else showSection('memory');
+      $('memoryProject').value = '';
+      memoryConversations();
+      document.querySelector('[data-memory-tab=inbox]').click();
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+  async function importMemorySources() {
+    if (importView) return;
+    importView = { show() {}, lost() {}, note() {} }; // a second click while the first one asks
+    // A job may be running already (another tab, or this dialog closed earlier).
+    let job,
+      lost = false;
+    try {
+      const { running, jobs } = await Promise.race([memoryRequestApi('import-jobs'), new Promise((_, no) => setTimeout(no, 3000))]);
+      job = running || jobs.find((j) => j.id === importFollowing);
+      lost = !job && !!importFollowing;
+      if (lost) importFollowing = '';
+    } catch {}
+    const spaces = memorySpaces().filter((p) => !p.archivedAt),
+      works = engine.state().projects.filter((p) => !p.archivedAt),
+      choices = spaces.length ? spaces : works,
+      here = $('memoryProject').value,
+      into = here && !choices.some((p) => p.id === here) ? [...works.filter((p) => p.id === here), ...choices] : choices;
     const d = workspaceDialog(
-      'Import source material',
-      `<form class="workspace-form"><p class="cr-note">Import existing conversation excerpts, result references, and provider memory files. Only memory files become review proposals automatically.</p><label>Project<select name="projectId">${memoryOptions($('memoryProject').value || engine.state().projectId)}</select></label><label class="workspace-check"><input name="conversations" type="checkbox" checked>Recent user and assistant messages</label><label class="workspace-check"><input name="legacy" type="checkbox" checked>Existing provider memory files</label><label class="workspace-check"><input name="artifacts" type="checkbox" checked>Screenshots, previews, files and test summaries</label><p role="status"></p><p role="alert"></p><footer><button class="cr-primary">Import sources</button></footer></form>`,
+      'Import memories',
+      `<form class="workspace-form" novalidate>
+        <div class="mi-choose">
+          <label>Into<select name="to">${here ? '' : '<option value="">Choose a Project</option>'}${into.map((p) => `<option value="${esc(p.id)}" ${p.id === here ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+          <fieldset class="mi-mode"><legend>What to import</legend>
+            <label><input type="radio" name="mode" value="share" checked><span>From other projects</span></label>
+            <label><input type="radio" name="mode" value="own"><span>This project’s own history</span></label>
+          </fieldset>
+          <div class="mi-panes">
+            <div data-pane="share">
+              <label class="cr-search mi-search">${ic('search')}<input type="search" name="find" placeholder="Find a project" aria-label="Find a project"></label>
+              <div class="mi-list" role="group" aria-label="Projects to import from"></div>
+              <label class="workspace-check"><input name="files" type="checkbox" checked>Also import their Claude memory files</label>
+              <p class="cr-note">The memories stay in their own Project. This one can read them, and you can stop sharing any of them later.</p>
+            </div>
+            <div data-pane="own">
+              <label class="workspace-check"><input name="conversations" type="checkbox" checked><span>Recent user and assistant messages<small>The latest 150 of each conversation, saved as sources.</small></span></label>
+              <label class="workspace-check"><input name="legacy" type="checkbox" checked><span>Claude memory files<small>Notes Claude kept in the project folder. New ones become memories.</small></span></label>
+              <label class="workspace-check"><input name="artifacts" type="checkbox" checked><span>Screenshots, previews, files and test summaries<small>Their titles, links and text, saved as sources.</small></span></label>
+              <p class="cr-note">You can run this again at any time. Only what is new or changed is added.</p>
+            </div>
+          </div>
+        </div>
+        <div class="mi-run" hidden>
+          <p class="mi-route"></p>
+          <p class="mi-step" role="status" tabindex="-1"></p>
+          <div class="mi-meter"><progress max="1" aria-label="Import progress"></progress><span class="mi-count"></span></div>
+          <ul class="mi-errors" aria-label="Problems"></ul>
+          <p class="cr-note mi-hint"></p>
+        </div>
+        <p role="alert"></p>
+        <footer><button type="button" class="cr-secondary" data-second hidden></button><button class="cr-primary" data-main>Import</button></footer>
+      </form>`,
     );
-    const f = d.querySelector('form');
+    d.classList.add('memory-import-dialog');
+    const f = d.querySelector('form'),
+      q = (s) => d.querySelector(s),
+      el = f.elements,
+      alert = q('[role=alert]'),
+      main = q('[data-main]'),
+      second = q('[data-second]'),
+      picked = new Set();
+    let current = null,
+      state = 'choose';
+    const say = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+    const nameOf = (id) => memoryProjectName(id);
+    function rows() {
+      const to = el.to.value, find = el.find.value.trim().toLowerCase();
+      picked.delete(to);
+      const list = choices.filter((p) => p.id !== to && p.name.toLowerCase().includes(find));
+      q('.mi-list').innerHTML = list.map((p) => `<label class="workspace-check"><input type="checkbox" value="${esc(p.id)}" ${picked.has(p.id) ? 'checked' : ''}><span>${esc(p.name)}</span></label>`).join('') || `<p class="cr-note">${find ? 'No project matches.' : 'There is no other project yet.'}</p>`;
+    }
+    function mode() {
+      d.querySelectorAll('[data-pane]').forEach((x) => { x.inert = x.dataset.pane !== el.mode.value; });
+      alert.textContent = '';
+    }
+    function choose() {
+      state = 'choose';
+      current = null;
+      q('.mi-choose').hidden = false;
+      q('.mi-run').hidden = second.hidden = true;
+      main.hidden = main.disabled = false;
+      main.textContent = 'Import';
+      main.className = 'cr-primary';
+      rows();
+    }
+    function show(next) {
+      const first = state !== 'run' && state !== 'end',
+        ended = next.status !== 'running',
+        hadFocus = d.contains(document.activeElement) || document.activeElement === document.body;
+      current = next;
+      if (first) {
+        q('.mi-choose').hidden = true;
+        q('.mi-run').hidden = false;
+        alert.textContent = '';
+      }
+      say(q('.mi-route'), next.mode === 'own' ? nameOf(next.to) : `${next.from.map(nameOf).join(', ')} → ${nameOf(next.to)}`);
+      const p = q('progress');
+      if (ended && next.status === 'done') { p.max = 1; p.value = 1; }
+      else if (next.total) { p.max = next.total; p.value = next.done; }
+      else if (ended) { p.max = 1; p.value = 0; }
+      say(q('.mi-count'), next.total ? `${next.done.toLocaleString()} of ${next.total.toLocaleString()}` : '');
+      say(q('.mi-step'), !ended ? next.step
+        : next.status === 'done' ? importResult(next)
+        : next.status === 'cancelled' ? 'Import cancelled. ' + importResult(next) + ' Run it again to do the rest.'
+        : 'The import stopped before it finished. Run it again; finished items are skipped.');
+      const errors = next.errors.slice(0, 5);
+      if (q('.mi-errors').childElementCount !== errors.length || ended) q('.mi-errors').replaceChildren(...errors.map((text) => { const li = document.createElement('li'); li.textContent = text; return li; }), ...(next.errors.length > 5 ? [Object.assign(document.createElement('li'), { textContent: `and ${next.errors.length - 5} more` })] : []));
+      say(q('.mi-hint'), !ended ? 'You can close this. The import goes on, and opening it again shows where it is.'
+        : next.truncated ? 'Only the latest 150 messages of a long conversation are read. The rest stays in the conversation.' : '');
+      const review = ended && next.totals.filesForReview > 0;
+      second.hidden = !ended;
+      if (ended) {
+        second.textContent = review ? 'Open the Inbox' : 'Import more';
+        second.dataset.action = review ? 'inbox' : 'more';
+      }
+      main.disabled = !ended && next.step === 'Stopping…';
+      main.className = ended ? 'cr-primary' : 'cr-secondary';
+      say(main, ended ? 'Done' : main.disabled ? 'Stopping…' : 'Cancel');
+      const was = state;
+      state = ended ? 'end' : 'run';
+      if (hadFocus && (first || (ended && was !== 'end'))) (ended ? main : q('.mi-step')).focus({ preventScroll: true });
+    }
+    importView = {
+      show,
+      note: (text) => say(q('.mi-step'), text),
+      lost: (text) => { choose(); alert.textContent = text; },
+    };
+    d.addEventListener('close', () => { importView = null; });
+    el.to.onchange = rows;
+    el.find.oninput = rows;
+    el.find.onkeydown = (e) => { if (e.key === 'Enter') e.preventDefault(); };
+    q('.mi-list').onchange = (e) => { if (e.target.checked) picked.add(e.target.value); else picked.delete(e.target.value); alert.textContent = ''; };
+    el.mode.forEach((x) => (x.onchange = mode));
+    second.onclick = () => {
+      if (second.dataset.action === 'inbox') { d.close(); openMemoryInbox(); } else { choose(); el.to.focus(); }
+    };
     f.onsubmit = async (e) => {
       e.preventDefault();
-      const button = f.querySelector('button');
-      button.disabled = true;
-      const status = f.querySelector('[role=status]'),
-        alert = f.querySelector('[role=alert]');
+      if (state === 'end') { d.close(); return; }
+      if (state === 'run') {
+        main.disabled = true;
+        main.textContent = 'Stopping…';
+        try { show(await memoryRequestApi('import-jobs/cancel', { id: current.id })); } catch (err) { main.disabled = false; main.textContent = 'Cancel'; alert.textContent = err.message; }
+        return;
+      }
+      const own = el.mode.value === 'own',
+        to = el.to.value;
       alert.textContent = '';
+      if (!to) { alert.textContent = 'Choose the Project to import into.'; el.to.focus(); return; }
+      if (!own && !picked.size) { alert.textContent = 'Choose at least one project to import from.'; q('.mi-list input')?.focus(); return; }
+      const body = own
+        ? { to, from: [to], memoryFiles: el.legacy.checked, conversations: el.conversations.checked, artifacts: el.artifacts.checked }
+        : { to, from: [...picked], memoryFiles: el.files.checked, conversations: false, artifacts: false };
+      if (own && !body.memoryFiles && !body.conversations && !body.artifacts) { alert.textContent = 'Choose what to import.'; return; }
+      main.disabled = true;
+      main.textContent = 'Starting…';
       try {
-        const projects = f.elements.projectId.value
-            ? [f.elements.projectId.value]
-            : engine.state().projects.map((p) => p.id),
-          totals = { created: 0, updated: 0, unchanged: 0, proposed: 0 },
-          errors = [],
-          options = {
-            conversations: f.elements.conversations.checked,
-            legacy: f.elements.legacy.checked,
-            artifacts: f.elements.artifacts.checked,
-          };
-        // A Primary Project goes one conversation per request: as one request a
-        // 20-conversation Project outlived the proxy's 60 s timeout.
-        const jobs = projects.flatMap((projectId, i) => {
-          const space = projectId.startsWith('space_') && memorySpaces().find((p) => p.id === projectId),
-            members = space ? (space.members || []).filter((m) => m.projectId && m.sessionId) : [];
-          if (!members.length)
-            return [{ label: `Importing ${i + 1} of ${projects.length}: ${memoryProjectName(projectId)}…`, body: memoryOwner(projectId) }];
-          return members.map((m, k) => ({
-            label: `Importing ${space.name}: conversation ${k + 1} of ${members.length}…`,
-            body: { spaceId: projectId, projectId: m.projectId, sessionId: m.sessionId },
-            title: m.title || m.conversation?.title || 'Conversation',
-          }));
-        });
-        let truncated = false,
-          failedInRow = 0;
-        for (const job of jobs) {
-          status.textContent = job.label;
-          let rows;
-          try {
-            rows = await memoryRequestApi('ingest', { ...job.body, ...options });
-            failedInRow = 0;
-          } catch (err) {
-            // One conversation failing does not lose the others; three in a row stops.
-            if (!job.title || ++failedInRow >= 3) throw err;
-            errors.push(job.title + ': ' + err.message);
-            continue;
-          }
-          for (const row of rows) {
-            for (const k of Object.keys(totals)) totals[k] += row[k];
-            errors.push(...row.errors);
-            truncated ||= row.truncated;
-          }
-        }
-        status.textContent =
-          `${totals.created} new sources, ${totals.updated} updated, ${totals.unchanged} unchanged, ${totals.proposed} proposals.${truncated ? ' Imported the latest 150 messages in up to 100 conversations per project; older history remains in the original conversations.' : ''}`;
-        alert.textContent = errors.slice(0, 4).join('\n');
-        button.textContent = 'Import again';
-        loadMemory();
+        const started = await memoryRequestApi('import-jobs', body);
+        importFollowing = started.id;
+        if (d.open) show(started);
+        followImport();
       } catch (err) {
-        status.textContent = '';
+        // Someone else's import is running: show that one.
+        const running = await memoryRequestApi('import-jobs').then((x) => x.running, () => null);
+        if (running) { importFollowing = running.id; if (d.open) show(running); followImport(); }
+        else { main.disabled = false; main.textContent = 'Import'; }
         alert.textContent = err.message;
-      } finally {
-        button.disabled = false;
       }
     };
+    mode();
+    choose();
+    if (job) {
+      importFollowing = job.status === 'running' ? job.id : '';
+      show(job);
+      if (importFollowing) importTimer = setTimeout(followImport, 1000);
+      else if (memoryPageOpen()) loadMemory();
+    } else if (lost) importView.lost(importLost);
   }
   function memoryDocument() {
     const d = workspaceDialog(
