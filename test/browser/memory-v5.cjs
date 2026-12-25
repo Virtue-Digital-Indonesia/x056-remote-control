@@ -62,7 +62,10 @@ const base = process.argv[2] || 'http://127.0.0.1:8767';
     return;
   }
   await page.locator('[data-memory-tab=knowledge]').click();
+  // The search reload clears a selection made before it.
+  const searched = page.waitForResponse((r) => r.url().includes('/api/memory/') && r.url().includes('query=compact'));
   await page.locator('#memorySearch').fill('compact');
+  await searched;
   await page.waitForFunction(
     () =>
       document.querySelectorAll('.memory-row').length === 1 &&

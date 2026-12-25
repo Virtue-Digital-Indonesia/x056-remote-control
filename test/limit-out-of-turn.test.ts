@@ -190,7 +190,8 @@ describe('the held-process trap (contract item 6)', () => {
 describe('weekly and session limits out of turn', () => {
   it.each([
     ['session', "You've hit your session limit · resets 3:10pm (UTC)"],
-    ['weekly', "You've hit your weekly limit · resets Oct 30, 9am (UTC)"],
+    // Three days from today: a fixed date is a year away once it has passed.
+    ['weekly', `You've hit your weekly limit · resets ${new Date(Date.now() + 3 * 864e5).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}, 9am (UTC)`],
   ])('a %s limit benches the account until the reset its text names (not 30 min) and, with no other account, waits for it', async (kind, text) => {
     const f = fixture(['l']);
     const { sid } = await turnWithAgent(f);
