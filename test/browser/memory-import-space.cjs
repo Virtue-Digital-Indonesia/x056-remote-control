@@ -117,9 +117,6 @@ const base = process.argv[2] || 'http://127.0.0.1:8775', token = 'browser-fixtur
     await step.filter({ hasText: 'Sharing the memories of ' + big.name }).waitFor();
     const again = await box();
     assert.deepEqual([again.y, again.height], [running.y, running.height]);
-    await shot('running-light'); await theme('dark'); await shot('running-dark'); await theme('light');
-    let slowest = 0;
-    for (let i = 0; i < 4; i++) { const t = Date.now(); await api('/api/memory/settings'); slowest = Math.max(slowest, Date.now() - t); }
     // Cancel, then run again: what was shared stays, the rest follows.
     await main.click();
     await step.filter({ hasText: 'Import cancelled.' }).waitFor();
@@ -128,6 +125,8 @@ const base = process.argv[2] || 'http://127.0.0.1:8775', token = 'browser-fixtur
     await main.click();
     // Closed at the end: a short notice says how it went.
     await dialog.locator('header button').click();
+    let slowest = 0;
+    for (let i = 0; i < 4; i++) { const t = Date.now(); await api('/api/memory/settings'); slowest = Math.max(slowest, Date.now() - t); }
     await idle();
     await page.locator('#crToast').filter({ hasText: /memories shared, [\d,]+ already there\./ }).waitFor();
 

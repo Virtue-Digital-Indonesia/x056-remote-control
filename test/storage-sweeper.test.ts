@@ -857,7 +857,7 @@ describe('review fixes (2026-10-27)', () => {
     git(w.app, 'worktree', 'add', '-q', '-b', 'devdone', done);
     git(w.app, 'update-ref', 'refs/remotes/origin/devdone', 'devdone');
     write(join(done, 'node_modules', 'left-pad', 'index.js'));
-    age(w.ws, 40);
+    age(w.ws, 4000);
     // Reached through a symlink too: the realpath is what counts.
     symlinkSync(dev, join(w.base, 'devroot'));
     for (const root of [dev, join(w.base, 'devroot')]) {
