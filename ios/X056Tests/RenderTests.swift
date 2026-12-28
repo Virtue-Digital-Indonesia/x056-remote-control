@@ -34,6 +34,34 @@ final class RenderTests: XCTestCase {
         }
     }
 
+    /// Every state of the Lock Screen activity, as it sits on a dark wallpaper.
+    func testLockScreenActivities() throws {
+        // The table's times are fixed ones; the clocks should read like real ones.
+        let now = Date()
+        let cases = try LiveActivityTests.cases().map { c in
+            var s = c.content
+            s.startedAt = now.timeIntervalSince1970 - 252
+            if s.endedAt != nil { s.endedAt = now.timeIntervalSince1970 }
+            if s.questionAt != nil { s.questionAt = now.addingTimeInterval(-95).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
+            if s.resumesAt != nil { s.resumesAt = now.timeIntervalSince1970 + 5400 }
+            return (name: c.name, content: s)
+        }
+        for scheme in [ColorScheme.light, .dark] {
+            let view = VStack(spacing: 12) {
+                ForEach(cases, id: \.name) { c in
+                    LockScreenTurn(attributes: LiveActivityTests.attributes, state: c.content)
+                        .padding(.horizontal, 16).padding(.vertical, 12)
+                        .background(scheme == .dark ? Color(white: 0.16) : .white, in: .rect(cornerRadius: 24))
+                }
+            }
+            .padding(12)
+            .frame(width: 385)
+            .background(Color(white: 0.45))
+            .environment(\.colorScheme, scheme)
+            attach(view, "lock-screen-\(scheme == .dark ? "dark" : "light")")
+        }
+    }
+
     /// Shaped like the panel screenshot: Codex main on GPT-6.1 Sol picked by
     /// Jev, Astra advisor, one sharp fork, a Jev-picked team, four workers.
     static func treeJSON() -> (String, String) {

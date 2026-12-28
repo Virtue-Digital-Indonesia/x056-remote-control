@@ -6,6 +6,13 @@ struct X056App: App {
     @Environment(\.scenePhase) private var scenePhase
     @State private var app = AppModel.shared
 
+    init() {
+        // Before anything else: a Lock Screen button can start the app in the
+        // background only to run its action.
+        TurnActions.answer = { await LiveTurns.shared.answer($0) }
+        TurnActions.stop = { await LiveTurns.shared.stop($0) }
+    }
+
     /// Debug builds take `-X056Appearance dark|light`: the iOS 27 simulator
     /// stores `simctl ui appearance` but does not apply it.
     private static var forcedScheme: ColorScheme? {

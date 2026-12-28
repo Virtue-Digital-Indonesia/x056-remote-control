@@ -1,0 +1,301 @@
+{
+ "about": "What the iPhone's Lock Screen shows after these gateway events. test/live-activity.test.ts runs the events; ios/X056Tests decodes and draws the content.",
+ "cases": [
+  {
+   "name": "a plain turn",
+   "events": [
+    [
+     "session_started",
+     {}
+    ],
+    [
+     "activity",
+     {
+      "status": "start",
+      "label": "Running: npm test -- --run test/live-activity.test.ts test/notices.test.ts"
+     }
+    ]
+   ],
+   "content": {
+    "status": "running",
+    "steps": 1,
+    "startedAt": 1000000000,
+    "activity": "Running: npm test -- --run test/live-activity.test.ts test/notices.test.ts"
+   },
+   "facts": "1 step",
+   "short": "clock"
+  },
+  {
+   "name": "a task list, agents and autopilot at once",
+   "tasks": {
+    "done": 3,
+    "total": 7,
+    "now": "Move the question card's options into rows so a long one never pushes the composer off the screen"
+   },
+   "events": [
+    [
+     "autopilot",
+     {
+      "active": true,
+      "remaining": 4,
+      "count": 5
+     }
+    ],
+    [
+     "session_started",
+     {}
+    ],
+    [
+     "background_state",
+     {
+      "active": true,
+      "agents": 2
+     }
+    ],
+    [
+     "activity",
+     {
+      "status": "start",
+      "label": "Running: npm test -- --run test/live-activity.test.ts test/notices.test.ts"
+     }
+    ]
+   ],
+   "content": {
+    "status": "running",
+    "steps": 1,
+    "startedAt": 1000000000,
+    "activity": "Running: npm test -- --run test/live-activity.test.ts test/notices.test.ts",
+    "agents": 2,
+    "autopilotLeft": 4,
+    "autopilotCount": 5,
+    "tasksDone": 3,
+    "tasksTotal": 7,
+    "task": "Move the question card's options into rows so a long one never pushes the composer off…"
+   },
+   "facts": "3 of 7 tasks · 2 agents · Autopilot, 4 left · 1 step",
+   "short": "3/7"
+  },
+  {
+   "name": "a question to answer on the Lock Screen",
+   "events": [
+    [
+     "session_started",
+     {}
+    ],
+    [
+     "question",
+     {
+      "question": "May I use the wider registry scope you turned down on Monday, for six tests?",
+      "options": [
+       "Yes, only these",
+       "No, keep it"
+      ],
+      "at": "2001-09-09T01:46:40.000Z"
+     }
+    ],
+    [
+     "session_done",
+     {
+      "status": "completed",
+      "completionPending": true
+     }
+    ]
+   ],
+   "content": {
+    "status": "waiting",
+    "steps": 0,
+    "startedAt": 1000000000,
+    "endedAt": 1000000000,
+    "detail": "May I use the wider registry scope you turned down on Monday, for six tests?",
+    "options": [
+     "Yes, only these",
+     "No, keep it"
+    ],
+    "questionAt": "2001-09-09T01:46:40.000Z"
+   },
+   "facts": "",
+   "short": "Answer"
+  },
+  {
+   "name": "a question to read in the app",
+   "events": [
+    [
+     "session_started",
+     {}
+    ],
+    [
+     "question",
+     {
+      "question": "May I lift that hold for six synthetic OCR tests and bounded read-only catalogue checks, and are labelled simulation summaries acceptable for the four unsupported document families?",
+      "options": [
+       "Approve this limited scope",
+       "Keep the hold until the source owner confirms"
+      ],
+      "at": "2001-09-09T01:46:40.000Z"
+     }
+    ]
+   ],
+   "content": {
+    "status": "waiting",
+    "steps": 0,
+    "startedAt": 1000000000,
+    "detail": "May I lift that hold for six synthetic OCR tests and bounded read-only catalogue checks, and are labelled simulation summaries acceptable for the four unsupported document families?",
+    "questionAt": "2001-09-09T01:46:40.000Z"
+   },
+   "facts": "",
+   "short": "Answer"
+  },
+  {
+   "name": "something only the owner can do",
+   "events": [
+    [
+     "session_started",
+     {}
+    ],
+    [
+     "question",
+     {
+      "question": "Sign in to Apple again in Xcode",
+      "kind": "attention",
+      "options": [],
+      "at": "2001-09-09T01:46:40.000Z"
+     }
+    ]
+   ],
+   "content": {
+    "status": "waiting",
+    "steps": 0,
+    "startedAt": 1000000000,
+    "detail": "Sign in to Apple again in Xcode",
+    "questionAt": "2001-09-09T01:46:40.000Z",
+    "flag": true
+   },
+   "facts": "",
+   "short": "To do"
+  },
+  {
+   "name": "paused by a usage limit",
+   "events": [
+    [
+     "session_started",
+     {}
+    ],
+    [
+     "session_done",
+     {
+      "status": "parked",
+      "autoResume": {
+       "at": 1000003600000,
+       "until": 1000003540000,
+       "estimated": false
+      }
+     }
+    ]
+   ],
+   "content": {
+    "status": "paused",
+    "steps": 0,
+    "startedAt": 1000000000,
+    "activity": "Paused by a usage limit",
+    "resumesAt": 1000003600
+   },
+   "facts": "",
+   "short": "clock"
+  },
+  {
+   "name": "done, with what the reply said",
+   "tasks": {
+    "done": 7,
+    "total": 7
+   },
+   "events": [
+    [
+     "session_started",
+     {}
+    ],
+    [
+     "activity",
+     {
+      "status": "start",
+      "label": "Running: npm test -- --run test/live-activity.test.ts test/notices.test.ts"
+     }
+    ],
+    [
+     "session_done",
+     {
+      "status": "completed",
+      "completionPending": true
+     }
+    ],
+    [
+     "conversation_settled",
+     {
+      "status": "completed",
+      "resultText": "**The upload works again.** The build is on TestFlight, and all 18 screen tests pass on it.\n\n- The question card scrolls inside itself\n- A chat full of agent messages opens on yours\n- The task list shows above the message box, with who added each one"
+     }
+    ]
+   ],
+   "content": {
+    "status": "done",
+    "steps": 1,
+    "startedAt": 1000000000,
+    "endedAt": 1000000000,
+    "detail": "The upload works again. The build is on TestFlight, and all 18 screen tests pass on it. The question card scrolls inside itself. A chat full of agent messages opens on yours. The task list shows above the message box…",
+    "tasksDone": 7,
+    "tasksTotal": 7
+   },
+   "facts": "7 of 7 tasks · 1 step",
+   "short": "clock"
+  },
+  {
+   "name": "failed",
+   "events": [
+    [
+     "session_started",
+     {}
+    ],
+    [
+     "session_done",
+     {
+      "status": "failed",
+      "reason": "API Error: 500 the upstream model returned an unexpected response after three retries"
+     }
+    ]
+   ],
+   "content": {
+    "status": "failed",
+    "steps": 0,
+    "startedAt": 1000000000,
+    "endedAt": 1000000000,
+    "detail": "API Error: 500 the upstream model returned an unexpected response after three retries"
+   },
+   "facts": "",
+   "short": "clock"
+  },
+  {
+   "name": "stopped",
+   "events": [
+    [
+     "session_started",
+     {}
+    ],
+    [
+     "session_done",
+     {
+      "status": "stopped",
+      "reason": "Stopped by user."
+     }
+    ]
+   ],
+   "content": {
+    "status": "stopped",
+    "steps": 0,
+    "startedAt": 1000000000,
+    "endedAt": 1000000000,
+    "detail": "Stopped by user."
+   },
+   "facts": "",
+   "short": "clock"
+  }
+ ]
+}

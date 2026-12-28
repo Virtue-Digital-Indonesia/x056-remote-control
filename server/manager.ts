@@ -749,6 +749,13 @@ export class SessionManager {
   });
   private pools(): PersistentTurns[] { return [this.persistent, this.persistentCodex].filter((p): p is PersistentTurns => !!p); }
   private sessionBusy(sessionId: string): boolean { return this.runs.has(sessionId); }
+  /** Something has this conversation going, or is about to: a turn, work a
+   *  turn left behind, a queued message, armed autopilot. */
+  conversationWorking(sessionId: string): boolean {
+    if (this.sessionBusy(sessionId) || this.providerActivity(sessionId).active) return true;
+    const ap = this.loadAutopilot()[sessionId];
+    return (!!ap && !ap.paused) || Object.values(this.loadQueues()).some((q) => q.some((x) => x.sessionId === sessionId));
+  }
   private projectBusy(pid: string): boolean {
     for (const r of this.runs.values()) if (r.projectId === pid) return true;
     return false;

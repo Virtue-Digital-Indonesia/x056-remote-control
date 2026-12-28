@@ -1,11 +1,12 @@
 import ActivityKit
 import Foundation
+import UIKit
 
-/// Live Activities for running turns. The app starts one when it sends a
-/// message (or on "Follow on Lock Screen") and hands the activity's push
-/// token to the gateway, which keeps it current while the phone is locked
-/// (server/live-activity.ts). While the app is open the event stream updates
-/// it here too, so it also works on a gateway without those pushes.
+/// Live Activities: a conversation's work on the Lock Screen. The app starts
+/// one when it sends a message (or on "Follow on Lock Screen") and registers it
+/// with the gateway, which decides what it shows (server/live-activity.ts) and
+/// sends it as a push. While the app is open the same content also comes over
+/// the event stream, so no rule about turns lives here.
 @MainActor @Observable
 final class LiveTurns {
     static let shared = LiveTurns()
@@ -14,40 +15,53 @@ final class LiveTurns {
     /// button reads it fresh (an activity can be pending for a moment).
     private(set) var following: Set<String> = []
 
-    /// Settings › Live Activities: start one for turns this iPhone sends.
+    /// Settings › Live Activities. Off means none at all.
     static let enabledKey = "liveActivities"
+    /// Start one for each turn this iPhone sends; else only on request.
+    static let automaticKey = "liveActivitiesAutomatic"
     static var enabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+    static var automatic: Bool { enabled && UserDefaults.standard.object(forKey: automaticKey) as? Bool ?? true }
 
-    var available: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
+    /// iOS's own switch for this app.
+    var allowed: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
+    var available: Bool { Self.enabled && allowed }
 
     @ObservationIgnored private var watchers: [String: Task<Void, Never>] = [:]
-    /// Push tokens by activity id, to end the gateway's registration.
-    @ObservationIgnored private var tokens: [String: String] = [:]
-    /// The newest state per activity. ActivityKit applies an update later, so
-    /// reading it back would miss one sent a moment ago (a question just
-    /// before the turn's end).
-    @ObservationIgnored private var latest: [String: TurnActivityAttributes.ContentState] = [:]
 
+    private typealias State = TurnActivityAttributes.ContentState
     private var all: [Activity<TurnActivityAttributes>] { Activity<TurnActivityAttributes>.activities }
 
+    private static func isUp(_ a: Activity<TurnActivityAttributes>) -> Bool {
+        a.activityState != .ended && a.activityState != .dismissed
+    }
+
     func activity(for sessionId: String) -> Activity<TurnActivityAttributes>? {
-        all.first { $0.attributes.sessionId == sessionId && $0.activityState != .ended && $0.activityState != .dismissed }
+        all.first { $0.attributes.sessionId == sessionId && Self.isUp($0) }
     }
 
     func isFollowing(_ sessionId: String) -> Bool { following.contains(sessionId) }
 
     /// Start one for a conversation whose turn is starting or running. One per
-    /// conversation: a second call is a no-op.
+    /// conversation: with one up already this is a no-op.
     func follow(projectId: String, sessionId: String, title: String, project: String, provider: String,
-                steps: Int = 0, activity: String? = nil, autopilot: AutopilotState? = nil) {
+                steps: Int = 0, activity: String? = nil, autopilot: AutopilotState? = nil, tasks: TaskListStore? = nil) {
         guard available, self.activity(for: sessionId) == nil else { return }
+        clearFinished(sessionId)
         let attributes = TurnActivityAttributes(projectId: projectId, sessionId: sessionId, title: title, project: project, provider: provider)
-        let state = TurnActivityAttributes.ContentState(
-            status: "running", steps: steps, startedAt: Date().timeIntervalSince1970, activity: activity,
-            autopilotLeft: autopilot?.remaining, autopilotCount: autopilot?.count)
+        var state = State(status: "running", steps: steps, startedAt: Date().timeIntervalSince1970, activity: activity,
+                          autopilotLeft: autopilot?.remaining, autopilotCount: autopilot?.count)
+        if let tasks, tasks.total > 0 {
+            state.tasksDone = tasks.nDone
+            state.tasksTotal = tasks.total
+            state.task = tasks.nowTitle
+        }
         do {
             let a = try Activity.request(attributes: attributes, content: ActivityContent(state: state, staleDate: nil), pushType: .token)
             following.insert(sessionId)
+            // By its id at once: its push token can take seconds, and a short
+            // turn would be over before the gateway knew of it.
+            let id = a.id
+            Task { await register(id, attributes, state, token: nil) }
             watch(a)
         } catch {
             // Turned off for the app, or too many running: the chat still works.
@@ -55,124 +69,153 @@ final class LiveTurns {
         }
     }
 
-    /// Ends what the Lock Screen still shows as running for a conversation
-    /// that is not: a push that never came (an older gateway, the app
-    /// suspended before the turn's end). Its last outcome says how it ended.
-    func reconcile(running: Set<String>, autopilot: Set<String>, outcome: (String, String) -> Outcome?) {
-        // A minute's grace: a turn just sent may not show as running yet.
-        let settled = Date().timeIntervalSince1970 - 60
-        for a in all where a.activityState == .active && !a.content.state.isOver && a.content.state.startedAt < settled {
-            let sid = a.attributes.sessionId
-            guard !running.contains(sid), !autopilot.contains(sid) else { continue }
+    /// Ends what the Lock Screen still shows as going for a conversation that
+    /// is not: an end that never arrived (no push, an older gateway).
+    func reconcile(working: Set<String>, questions: Set<String>, outcome: (String, String) -> Outcome?) {
+        let now = Date()
+        // Grace: a turn just sent may not show as running yet, and one just
+        // over is still being settled by the gateway.
+        let settled = now.addingTimeInterval(-60)
+        for a in all where Self.isUp(a) && a.content.state.started < settled {
+            let sid = a.attributes.sessionId, s = a.content.state
+            if working.contains(sid) || (s.isWaiting && questions.contains(sid)) { continue }
+            if s.status == "paused", let until = s.resumes, until > settled { continue }
             let last = outcome(a.attributes.projectId, sid)
+            if let at = last?.at.flatMap(AppModel.isoDate), at > settled { continue }
+            if isOnScreen(sid) { end(a, showing: nil); continue }
             let failed = last?.status == "failed" || last?.status == "parked"
-            Task { await end(a, a.content.state, status: failed ? "failed" : last?.status == "stopped" ? "stopped" : "done", detail: failed ? last?.reason : nil) }
+            var over = State(status: failed ? "failed" : last?.status == "stopped" ? "stopped" : "done", steps: s.steps, startedAt: s.startedAt)
+            over.endedAt = now.timeIntervalSince1970
+            over.detail = failed ? last?.reason : nil
+            end(a, showing: over)
         }
     }
 
-    /// Stop following: it leaves the Lock Screen at once.
-    func unfollow(_ sessionId: String) async {
-        for a in all where a.attributes.sessionId == sessionId {
-            await end(a, a.content.state, immediately: true)
-        }
+    /// Off the Lock Screen at once, whatever it shows.
+    func unfollow(_ sessionId: String) {
+        for a in all where a.attributes.sessionId == sessionId { end(a, showing: nil) }
+    }
+
+    /// Live Activities turned off, or signed out.
+    func endAll() {
+        for a in all { end(a, showing: nil) }
+    }
+
+    /// The conversation is on screen: what it said there has been read. One
+    /// still going, or waiting for an answer, stays.
+    func clearFinished(_ sessionId: String) {
+        for a in all where a.attributes.sessionId == sessionId && (!Self.isUp(a) || a.content.state.isOver) { end(a, showing: nil) }
+    }
+
+    private func isOnScreen(_ sessionId: String) -> Bool {
+        AppModel.shared.visibleSessionId == sessionId && UIApplication.shared.applicationState == .active
     }
 
     /// Activities outlive the app's process: watch their tokens again on launch.
     func resume() {
-        for a in all where a.activityState != .ended && a.activityState != .dismissed {
+        for a in all where Self.isUp(a) {
+            guard Self.enabled, AppModel.shared.isSignedIn else { end(a, showing: nil); continue }
             following.insert(a.attributes.sessionId)
             if watchers[a.id] == nil { watch(a) }
         }
     }
 
-    /// The event stream, while the app is open. Mirrors the gateway's rules.
-    func apply(_ e: GatewayEvent, autopilot: AutopilotState?) {
-        guard let sid = e.data["sessionId"]?.string, let a = activity(for: sid) else { return }
-        var s = latest[a.id] ?? a.content.state
-        let d = e.data
-        switch e.kind {
-        case "session_started":
-            let keep = autopilot != nil && s.status == "running"
-            s = .init(status: "running", steps: keep ? s.steps : 0, startedAt: keep ? s.startedAt : Date().timeIntervalSince1970,
-                      autopilotLeft: autopilot?.remaining, autopilotCount: autopilot?.count)
-        case "activity":
-            guard d["parentToolUseId"] == nil || d["parentToolUseId"] == .null else { return }
-            let label = d["label"]?.string ?? d["tool"]?.string ?? "Working"
-            if d["status"]?.string == "start" {
-                s.steps += 1
-                s.activity = label
-            } else if d["status"]?.string == "error" {
-                s.activity = "Failed: " + label
-            } else { return }
-            s.status = "running"
-        case "question":
-            s.status = "waiting"
-            s.activity = nil
-            s.detail = d["question"]?.string
-        case "autopilot":
-            if d["active"]?.bool == true {
-                s.autopilotLeft = d["remaining"]?.number.map(Int.init) ?? s.autopilotLeft
-                s.autopilotCount = d["count"]?.number.map(Int.init) ?? s.autopilotCount
-            } else if s.activity == "Next step in a moment" {
-                Task { await end(a, s, status: d["reason"]?.string == "stopped" ? "stopped" : "done") }
-                return
-            } else { return }
-        case "session_done":
-            let status = d["status"]?.string
-            let ended = status == "failed" || status == "parked" ? "failed" : status == "stopped" ? "stopped" : "done"
-            if ended == "done", let left = autopilot?.remaining, left > 0 {
-                s.activity = "Next step in a moment"
-            } else if ended == "done", s.status == "waiting" {
-                // It ended by asking something: that is what to show.
-                Task { await end(a, s, status: "waiting") }
-                return
-            } else {
-                Task { await end(a, s, status: ended, detail: ended == "done" ? nil : d["reason"]?.string) }
-                return
-            }
-        case "session_error":
-            Task { await end(a, s, status: "failed", detail: d["message"]?.string) }
-            return
-        default:
+    /// What the gateway sends the Lock Screen, while the app is open.
+    func apply(_ e: GatewayEvent) {
+        guard e.kind == "live_activity", let id = e.data["activityId"]?.string, let a = all.first(where: { $0.id == id }),
+              let state = e.data["content"]?.decode(State.self) else { return }
+        guard e.data["ended"]?.bool == true else {
+            Task { await Self.deliver(id, state) }
             return
         }
-        let id = a.id
-        latest[id] = s
-        Task { await Self.deliver(id, s, ending: nil) }
+        let read = isOnScreen(a.attributes.sessionId)
+        forget(a)
+        let dismissAt = e.data["dismissAt"]?.number.map { Date(timeIntervalSince1970: $0) } ?? Date()
+        Task { await Self.deliver(id, state, ending: read ? .immediate : .after(dismissAt)) }
     }
+
+    // MARK: the Lock Screen's buttons (Shared/TurnActions.swift)
+
+    func answer(_ tap: AnswerTurnIntent) async {
+        let a = all.first { $0.attributes.sessionId == tap.sessionId && $0.content.state.questionAt == tap.questionAt }
+        let asked = a?.content.state
+        // The buttons go first: a second tap would be a second message.
+        if let a, var s = asked {
+            s.activity = "Sending “\(tap.answer)”"
+            await Self.deliver(a.id, s)
+        }
+        let result = await AppModel.shared.answerFromLockScreen(projectId: tap.projectId, sessionId: tap.sessionId, questionAt: tap.questionAt, text: tap.answer)
+        // The gateway may have said more by now: then that is what stands.
+        guard let a, var s = asked, a.content.state.questionAt == tap.questionAt else { return }
+        switch result {
+        case .sent:
+            // The gateway's own update follows; this one does not wait for it.
+            let s = State(status: "running", steps: 0, startedAt: Date().timeIntervalSince1970, activity: "Answer sent",
+                          tasksDone: s.tasksDone, tasksTotal: s.tasksTotal, task: s.task)
+            await Self.deliver(a.id, s)
+        case .closed:
+            end(a, showing: State(status: "done", steps: s.steps, startedAt: s.startedAt, endedAt: Date().timeIntervalSince1970, detail: "This was already answered."))
+        case .failed:
+            s.activity = "Not sent. Tap to answer in the app."
+            await Self.deliver(a.id, s)
+        }
+    }
+
+    func stop(_ tap: StopTurnIntent) async {
+        let a = activity(for: tap.sessionId)
+        if let a {
+            var s = a.content.state
+            s.activity = "Stopping…"
+            await Self.deliver(a.id, s)
+        }
+        let stopped = await AppModel.shared.stop(projectId: tap.projectId, sessionId: tap.sessionId)
+        guard let a, Self.isUp(a), !a.content.state.isOver else { return }
+        // Its end comes from the gateway too, but a push can be late.
+        var s = a.content.state
+        s.activity = stopped ? nil : "Could not stop it. Tap to open the chat."
+        guard stopped else { return await Self.deliver(a.id, s) }
+        s.status = "stopped"
+        s.agents = nil
+        s.detail = "Stopped by you."
+        s.endedAt = Date().timeIntervalSince1970
+        end(a, showing: s, for: 60)
+    }
+
+    // MARK: ActivityKit
 
     /// ActivityKit's `update`/`end` run off the main actor and `Activity` is
     /// not Sendable, so only its id and the (Sendable) state cross over.
-    private nonisolated static func deliver(_ id: String, _ s: TurnActivityAttributes.ContentState, ending policy: ActivityUIDismissalPolicy?) async {
+    private nonisolated static func deliver(_ id: String, _ s: TurnActivityAttributes.ContentState?, ending policy: ActivityUIDismissalPolicy? = nil) async {
         guard let a = Activity<TurnActivityAttributes>.activities.first(where: { $0.id == id }) else { return }
-        let content = ActivityContent(state: s, staleDate: nil)
-        if let policy { await a.end(content, dismissalPolicy: policy) } else { await a.update(content) }
+        let content = s.map { ActivityContent(state: $0, staleDate: nil) }
+        if let policy { await a.end(content, dismissalPolicy: policy) } else if let content { await a.update(content) }
     }
 
-    private func end(_ a: Activity<TurnActivityAttributes>, _ state: TurnActivityAttributes.ContentState,
-                     status: String? = nil, detail: String? = nil, immediately: Bool = false) async {
-        var s = state
-        if let status { s.status = status }
-        s.endedAt = s.endedAt ?? Date().timeIntervalSince1970
-        s.activity = nil
-        if let detail { s.detail = detail }
-        let policy: ActivityUIDismissalPolicy = immediately ? .immediate : .after(Date().addingTimeInterval(20 * 60))
+    /// `showing`: its last words, for a while; nil takes it down now.
+    private func end(_ a: Activity<TurnActivityAttributes>, showing state: State?, for seconds: TimeInterval = 20 * 60) {
         let id = a.id
-        latest[id] = nil
-        await Self.deliver(id, s, ending: policy)
-        if let token = tokens.removeValue(forKey: id) {
-            _ = try? await AppModel.shared.client?.post("/api/push/apns/activity/end", ActivityTokenBody(token: token))
+        let wasUp = Self.isUp(a)
+        let client = AppModel.shared.client // signing out clears it
+        forget(a)
+        Task {
+            await Self.deliver(id, state, ending: state == nil ? .immediate : .after(Date().addingTimeInterval(seconds)))
+            // One the gateway ended it has already forgotten.
+            if wasUp { _ = try? await client?.post("/api/push/apns/activity/end", ActivityEndBody(id: id)) }
         }
-        watchers.removeValue(forKey: id)?.cancel()
+    }
+
+    private func forget(_ a: Activity<TurnActivityAttributes>) {
+        watchers.removeValue(forKey: a.id)?.cancel()
         following.remove(a.attributes.sessionId)
     }
 
     private func watch(_ a: Activity<TurnActivityAttributes>) {
         let sid = a.attributes.sessionId
+        let id = a.id, attributes = a.attributes
         let tokens = Task { [weak self] in
             for await data in a.pushTokenUpdates {
                 let token = data.map { String(format: "%02x", $0) }.joined()
-                await self?.register(a, token: token)
+                await self?.register(id, attributes, a.content.state, token: token)
             }
         }
         // Ended by a push, or swiped away on the Lock Screen.
@@ -192,19 +235,17 @@ final class LiveTurns {
         }
     }
 
-    private func register(_ a: Activity<TurnActivityAttributes>, token: String) async {
-        tokens[a.id] = token
+    private func register(_ id: String, _ of: TurnActivityAttributes, _ s: TurnActivityAttributes.ContentState, token: String?) async {
         guard let client = AppModel.shared.client else { return }
         #if DEBUG
         let env = "sandbox"
         #else
         let env = "production"
         #endif
-        let s = a.content.state
-        let body = ActivityRegisterBody(token: token, env: env, projectId: a.attributes.projectId, sessionId: a.attributes.sessionId,
+        let body = ActivityRegisterBody(id: id, token: token, env: env, projectId: of.projectId, sessionId: of.sessionId,
                                         content: .init(steps: s.steps, startedAt: s.startedAt, activity: s.activity))
-        // A gateway without Live Activity pushes answers 404: the event
-        // stream still updates it while the app is open.
+        // An older gateway refuses the first call (no token yet) and takes the
+        // second; its pushes are then the only updates.
         _ = try? await client.post("/api/push/apns/activity", body)
     }
 }
@@ -215,11 +256,12 @@ struct ActivityRegisterBody: Encodable, Sendable {
         let startedAt: Double
         let activity: String?
     }
-    let token: String
+    let id: String
+    let token: String?
     let env: String
     let projectId: String
     let sessionId: String
     let content: Seed
 }
 
-struct ActivityTokenBody: Encodable, Sendable { let token: String }
+struct ActivityEndBody: Encodable, Sendable { let id: String }

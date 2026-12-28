@@ -138,7 +138,7 @@ final class AppModel {
         if ProcessInfo.processInfo.arguments.contains("-X056ResetState") {
             Keychain.delete("token")
             Keychain.delete("session")
-            for key in ["server", "lastSeq", "apnsToken", "botProjectId", "botSessionId", "drafts"] { UserDefaults.standard.removeObject(forKey: key) }
+            for key in ["server", "lastSeq", "apnsToken", "botProjectId", "botSessionId", "drafts", LiveTurns.enabledKey, LiveTurns.automaticKey] { UserDefaults.standard.removeObject(forKey: key) }
             // Loaded by its initializer before this ran.
             drafts = [:]
             draftKeys = []
@@ -231,6 +231,7 @@ final class AppModel {
     }
 
     func signOut() async {
+        LiveTurns.shared.endAll()
         if let client {
             if let device = Push.deviceToken {
                 _ = try? await client.post("/api/push/apns/unregister", ApnsUnregisterBody(token: device))
@@ -262,6 +263,7 @@ final class AppModel {
         guard isSignedIn else { return }
         connect()
         startPresence()
+        if let sid = visibleSessionId { LiveTurns.shared.clearFinished(sid) }
     }
 
     func enterBackground() {
@@ -277,7 +279,10 @@ final class AppModel {
     /// conversation being read, and while the app is in front, this iPhone is
     /// "the device you are at" and the others stay quiet for non-urgent notices.
     func setVisible(projectId: String?, sessionId: String?) {
-        if let projectId, let sessionId { markRead(projectId, sessionId) }
+        if let projectId, let sessionId {
+            markRead(projectId, sessionId)
+            LiveTurns.shared.clearFinished(sessionId)
+        }
         guard projectId != visibleProjectId || sessionId != visibleSessionId else { return }
         visibleProjectId = projectId
         visibleSessionId = sessionId
@@ -828,13 +833,17 @@ final class AppModel {
     }
 
     /// Stop a conversation's turn, or interrupt its background work.
-    func stop(projectId: String, sessionId: String) async {
-        guard let client else { return }
+    @discardableResult
+    func stop(projectId: String, sessionId: String) async -> Bool {
+        guard let client else { return false }
         do {
             try await client.post("/api/sessions/current/stop", ConversationRef(projectId: projectId, sessionId: sessionId))
+            return true
         } catch let e as APIError where e.status == 409 {
-            _ = try? await client.post("/api/conversations/halt", HaltBody(projectId: projectId, sessionId: sessionId, dropQueued: false))
-        } catch {}
+            return (try? await client.post("/api/conversations/halt", HaltBody(projectId: projectId, sessionId: sessionId, dropQueued: false))) != nil
+        } catch {
+            return false
+        }
     }
 
     // MARK: open conversations receive their events
@@ -885,7 +894,7 @@ final class AppModel {
         if let q = await q { questions = Dictionary(q.map { ($0.sessionId, $0) }, uniquingKeysWith: { _, new in new }) }
         if let queue = await queue { queues = queue }
         if let codex = await models?.codex { codexModels = codex }
-        LiveTurns.shared.reconcile(running: running.union(background), autopilot: Set(autopilot.keys)) { [weak self] pid, sid in
+        LiveTurns.shared.reconcile(working: running.union(background).union(autopilot.keys), questions: Set(questions.keys)) { [weak self] pid, sid in
             self?.conversation(pid, sid)?.lastOutcome
         }
     }
@@ -1093,7 +1102,7 @@ final class AppModel {
         }
         if let sid {
             for m in open.values where m.sessionId == sid { m.apply(e) }
-            LiveTurns.shared.apply(e, autopilot: autopilot[sid])
+            LiveTurns.shared.apply(e)
         }
     }
 
@@ -1167,7 +1176,26 @@ final class AppModel {
     /// `kind`: the push's notice kind. A reply to a question's push is that
     /// card's answer, so it carries the card's `at` and closes it.
     func replyFromNotification(projectId: String, sessionId: String, text: String, kind: String? = nil) async {
-        guard let client, !text.isEmpty else { return }
+        var at: String?
+        if kind == "question" {
+            let open = try? await client?.get("/api/questions", as: [PendingQuestion].self)
+            at = open?.first { $0.sessionId == sessionId }?.at ?? questions[sessionId]?.at
+        }
+        _ = await sendInBackground(projectId: projectId, sessionId: sessionId, text: text, answering: at)
+    }
+
+    enum LockScreenAnswer { case sent, closed, failed }
+
+    /// An option tapped on the Lock Screen. Only while that very card is open:
+    /// answered elsewhere since, "Yes" would start a turn of its own.
+    func answerFromLockScreen(projectId: String, sessionId: String, questionAt: String, text: String) async -> LockScreenAnswer {
+        guard let open = try? await client?.get("/api/questions", as: [PendingQuestion].self) else { return .failed }
+        guard open.contains(where: { $0.sessionId == sessionId && $0.at == questionAt }) else { return .closed }
+        return await sendInBackground(projectId: projectId, sessionId: sessionId, text: text, answering: questionAt) ? .sent : .failed
+    }
+
+    private func sendInBackground(projectId: String, sessionId: String, text: String, answering: String?) async -> Bool {
+        guard let client, !text.isEmpty else { return false }
         // Launched cold into the background: learn the conversation's model first,
         // or the reply would run on the Auto model instead of the one it was on.
         if !projectsLoaded { await refreshProjects() }
@@ -1178,11 +1206,12 @@ final class AppModel {
             model: ModelCatalog.effectiveModel(saved?.model, provider: provider ?? "claude"),
             effort: saved?.effort.flatMap { $0.isEmpty ? nil : $0 },
             requestId: UUID().uuidString.lowercased())
-        if kind == "question" {
-            let open = try? await client.get("/api/questions", as: [PendingQuestion].self)
-            body.answersQuestionAt = open?.first { $0.sessionId == sessionId }?.at ?? questions[sessionId]?.at
-        }
-        _ = try? await client.post("/api/sessions/current/messages", body, as: SendReply.self)
+        body.answersQuestionAt = answering
+        // An answer goes into the turn when one still runs (queued behind it, the
+        // card would stay open), else it starts one.
+        let route = answering == nil ? "/api/sessions/current/messages" : "/api/steer"
+        guard let reply = try? await client.post(route, body, as: SendReply.self) else { return false }
+        return reply.status != "failed" && reply.status != "cancelled"
     }
 }
 

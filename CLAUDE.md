@@ -2123,6 +2123,41 @@ tiers THERE, and keep `test/notices.test.ts` in step.
   boot. The tab title shows "(N) " for what needs you; the app badge is the
   bell count.
 
+## Live Activities: the iPhone's Lock Screen (`server/live-activity.ts`, 2026-12-29)
+
+Efran: "i need a way to disable live activities and pls improve live
+activities. make it more useful."
+
+- **The gateway alone decides what one shows** (`TurnContent`, the same keys as
+  the app's `ContentState` in `ios/Shared/TurnActivity.swift`; every newer key
+  is optional on both sides). It goes out as an ActivityKit push (a locked
+  phone's app is asleep) and as a transient `live_activity` event for the open
+  app. The app used to keep a second copy of these rules: do not bring it back.
+  `test/fixtures/live-activity-table.json` is shared: the gateway test runs its
+  events, `X056Tests` decodes the contents and checks that each one stays
+  within iOS's 160 points.
+- **Not over when the turn is.** It holds for agents the turn launched ("2
+  agents still working"), a recap, autopilot's next step, a usage limit that
+  resets within 7 h (`paused`, a countdown), and a question: that stays up
+  until answered or dismissed. It ends with the reply's first lines
+  (`conversation_settled`), never one marked `ownerHidden`. Then 20 min on the
+  Lock Screen (1 min when stopped), or until the chat is opened.
+- **Shows** the task in progress and "3 of 7 tasks" (`taskProgress`), the
+  current step, agents, autopilot steps left.
+- **Buttons** (`ios/Shared/TurnActions.swift`, run in the app's process, phone
+  unlocked): Stop, and a question's options, only for ONE question that fits
+  whole (`askContent`: 76 characters, 2 options of 20 or 3 of 12). An answer is
+  sent only while that card's `at` is still open, over `/api/steer` with
+  `answersQuestionAt`, so it goes into a running turn or starts one.
+- **Registration**: `POST /api/push/apns/activity` twice, first with the
+  activity's `id`, then with its push token too (a token can take seconds).
+  `sweep()` ends once a minute what shows as running with nothing behind it,
+  seen twice (a restart, a missed event).
+- **Off switch**: the app's Settings > Lock Screen > Live Activities takes down
+  all of them and starts none; below it, "Start one for every message I send"
+  off leaves only "Follow on Lock Screen" in a running chat's menu. Per
+  iPhone, nothing on the gateway. Signing out ends them too.
+
 ## Connected accounts: the Ledger (2026-11-13)
 
 Efran found the six-column accounts table unreadable and picked draft A

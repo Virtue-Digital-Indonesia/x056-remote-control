@@ -2622,7 +2622,7 @@ export class ApiController {
    *  keep the Lock Screen current while the phone is locked. */
   @Post('push/apns/activity')
   @HttpCode(200)
-  apnsActivity(@Body() body: { token?: string; env?: ApnsEnv; projectId?: string; sessionId?: string; content?: Partial<TurnContent> }): { ok: boolean } {
+  apnsActivity(@Body() body: { id?: string; token?: string; env?: ApnsEnv; projectId?: string; sessionId?: string; content?: Partial<TurnContent> }): { ok: boolean } {
     if (!this.liveActivities) throw new BadRequestException('Live Activities are not available');
     const { projectId, sessionId } = this.conversationRef(body ?? {});
     try {
@@ -2635,8 +2635,8 @@ export class ApiController {
 
   @Post('push/apns/activity/end')
   @HttpCode(200)
-  apnsActivityEnd(@Body() body: { token?: string }): { ok: boolean } {
-    if (body?.token) this.liveActivities?.unregister(body.token);
+  apnsActivityEnd(@Body() body: { id?: string; token?: string }): { ok: boolean } {
+    if (body?.id || body?.token) this.liveActivities?.unregister({ id: body.id, token: body.token });
     return { ok: true };
   }
 

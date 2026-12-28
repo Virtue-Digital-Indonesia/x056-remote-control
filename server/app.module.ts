@@ -23,6 +23,7 @@ import { Presence } from './presence.js';
 import { ApnsService } from './apns.js';
 import { ReadState } from './read-state.js';
 import { LiveActivities } from './live-activity.js';
+import { taskProgress } from './tasks.js';
 import { PluginManager } from './plugins.js';
 import { McpServerManager } from './mcp-servers.js';
 import { CODEGRAPH, CodegraphClient, codegraphConfigFromEnv, type CodegraphConfig } from './codegraph.js';
@@ -163,8 +164,14 @@ export function buildModule(cfg: GatewayConfig): unknown {
   manager.attachReadState(readState);
   manager.subscribe((e) => { if (e.kind !== 'read_state' && e.kind !== 'assistant_delta') readState.observe(e.kind, e.data); });
   // A running turn on the iPhone's Lock Screen, kept current over ActivityKit.
-  const liveActivities = new LiveActivities(cfg.stateDir, (token, env, payload, priority) => apns.sendActivity(token, env, payload, priority));
+  const liveActivities = new LiveActivities(cfg.stateDir, (token, env, payload, priority) => apns.sendActivity(token, env, payload, priority), undefined, undefined, {
+    tasks: (pid, sid) => taskProgress(cfg.stateDir, pid, sid),
+    question: (sid) => manager.pendingQuestionFor(sid),
+    working: (sid) => manager.conversationWorking(sid),
+    publish: (event) => manager.broadcastTransient('live_activity', { ...event }),
+  });
   manager.subscribe((e) => { if (e.kind !== 'assistant_delta') liveActivities.observe(e.kind, e.data); });
+  setInterval(() => liveActivities.sweep(), 60_000).unref();
 
   // Passkey (WebAuthn) auth + the sessions it mints. The guard accepts either the
   // X056_TOKEN (fallback) or a valid passkey session cookie.

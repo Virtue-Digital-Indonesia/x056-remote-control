@@ -410,16 +410,16 @@ final class FlowTests: XCTestCase {
         app.buttons["Done"].firstMatch.tap()
     }
 
-    /// Sending from the phone puts the turn on the Lock Screen: the menu
-    /// offers to stop following it, and Notification Center shows it running
-    /// and then ended. Needs X056_TEST_RICH_REPLY=1 (steps two seconds apart).
-    func testLiveActivityFollowsASentTurn() throws {
-        let app = signInToFixture()
+    /// Opens "Update the component library" and sends a message there. The
+    /// fixture needs X056_TEST_STEP_MS=60000 or more: the turn has to last while
+    /// the test walks through other screens.
+    private func sendInComponentLibrary(_ app: XCUIApplication) throws -> (project: String, session: String) {
         let projects = try XCTUnwrap(api("GET", "/api/projects")?["projects"] as? [[String: Any]])
         let site = try XCTUnwrap(projects.first { ($0["name"] as? String) == "Website refresh" })
         let conv = try XCTUnwrap((site["conversations"] as? [[String: Any]])?.first { ($0["title"] as? String) == "Update the component library" })
-        for q in apiList("/api/questions") where q["sessionId"] as? String == conv["sessionId"] as? String {
-            _ = api("POST", "/api/questions/dismiss", ["projectId": site["id"]!, "sessionId": conv["sessionId"]!, "at": q["at"]!])
+        let ref = (project: try XCTUnwrap(site["id"] as? String), session: try XCTUnwrap(conv["sessionId"] as? String))
+        for q in apiList("/api/questions") where q["sessionId"] as? String == ref.session {
+            _ = api("POST", "/api/questions/dismiss", ["projectId": ref.project, "sessionId": ref.session, "at": q["at"]!])
         }
         app.buttons["Projects"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Website refresh"].waitForExistence(timeout: 10))
@@ -434,23 +434,145 @@ final class FlowTests: XCTestCase {
         app.buttons["send"].tap()
         // The turn's first step is in (its header names it, or counts them).
         XCTAssertTrue(app.buttons["steps"].firstMatch.waitForExistence(timeout: 15))
+        return ref
+    }
 
-        app.buttons["More"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Stop following on Lock Screen"].waitForExistence(timeout: 5), "sending started a Live Activity")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.35)).tap() // closes the menu
+    /// A turn sent from the phone, on the Lock Screen: its task list, a question
+    /// answered there, the Stop button, and nothing left once the chat is read.
+    func testLiveActivityFollowsASentTurn() throws {
+        let app = signInToFixture()
+        let ref = try sendInComponentLibrary(app)
+
+        let own: [String: Any] = ["projectId": ref.project, "sessionId": ref.session]
+        for t in apiTasks(ref) { _ = api("POST", "/api/tasks/remove", own.merging(["id": t]) { $1 }) }
+        for title in ["Read the old components", "Move the buttons to the new tokens", "Run the checks"] {
+            _ = api("POST", "/api/tasks/add", own.merging(["title": title]) { $1 })
+        }
+        let ids = apiTasks(ref)
+        XCTAssertEqual(ids.count, 3)
+        _ = api("POST", "/api/tasks/update", own.merging(["id": ids[0], "status": "done"]) { $1 })
+        _ = api("POST", "/api/tasks/update", own.merging(["id": ids[1], "status": "in_progress"]) { $1 })
 
         openNotificationCenter(app)
+        // iOS asks once per install, in a taller card.
+        if isBlack(0.5, 0.62) { tapScreen(0.72, 0.812); sleep(2) }
         snapshotScreen("30-live-activity-running")
-        XCUIDevice.shared.press(.home)
+
+        // Two short options, so two buttons. Asked with the app in front: behind
+        // the Lock Screen it is suspended, and the fixture has no push key.
         app.activate()
-        // The turn is over once Stop gives way to Send again. (The fixture's
-        // fake replies are not in its transcript, so a reload drops them.)
-        XCTAssertTrue(app.buttons["send"].waitForExistence(timeout: 30))
+        XCTAssertNotNil(api("POST", "/api/questions/ask", own.merging(["from": ref.session, "questions": [["question": "Keep the old icons for now?", "options": ["Keep them", "Replace them"]]]]) { $1 }))
+        func asked() -> Bool { apiList("/api/questions").contains { $0["sessionId"] as? String == ref.session } }
+        XCTAssertTrue(asked())
         sleep(2)
         openNotificationCenter(app)
-        snapshotScreen("31-live-activity-done")
+        snapshotScreen("30b-live-activity-question")
+        tapScreen(0.28, 0.818) // Keep them
+        XCTAssertTrue(eventually { !asked() }, "a tap on the Lock Screen answers the card")
+        sleep(2)
+        snapshotScreen("30c-live-activity-answered")
+
+        func running() -> Bool {
+            (api("GET", "/api/projects")?["projects"] as? [[String: Any]] ?? []).contains { ($0["runningSessionIds"] as? [String] ?? []).contains(ref.session) }
+        }
+        XCTAssertTrue(running(), "the answer went into the running turn")
+        tapScreen(0.883, 0.818) // Stop
+        XCTAssertTrue(eventually { !running() }, "Stop ends the turn from the Lock Screen")
+        sleep(2)
+        snapshotScreen("31-live-activity-stopped")
+
+        // Back in the chat it has been read: off the Lock Screen.
         XCUIDevice.shared.press(.home)
         app.activate()
+        XCTAssertTrue(app.buttons["send"].waitForExistence(timeout: 15))
+        openNotificationCenter(app)
+        snapshotScreen("31b-live-activity-read")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+    }
+
+    /// Taps the Lock Screen by position (through the app, XCTest would bring the
+    /// app to the front first). Asking SpringBoard for its elements hangs, 31 s
+    /// a query, while a Live Activity's clock ticks. The positions are the
+    /// "x056 tests" simulator's (402 x 874), where an activity's lower edge,
+    /// and so its buttons, keep their place.
+    private func tapScreen(_ x: CGFloat, _ y: CGFloat) {
+        XCUIApplication(bundleIdentifier: "com.apple.springboard").coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+    }
+
+    private func isBlack(_ x: CGFloat, _ y: CGFloat) -> Bool {
+        guard let image = XCUIScreen.main.screenshot().image.cgImage,
+              let pixel = image.cropping(to: CGRect(x: CGFloat(image.width) * x, y: CGFloat(image.height) * y, width: 1, height: 1)) else { return false }
+        var rgba = [UInt8](repeating: 255, count: 4)
+        guard let context = CGContext(data: &rgba, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return rgba[0] < 12 && rgba[1] < 12 && rgba[2] < 12
+    }
+
+    private func eventually(_ check: () -> Bool) -> Bool {
+        for _ in 0..<20 {
+            if check() { return true }
+            usleep(500_000)
+        }
+        return false
+    }
+
+    /// Settings › Live Activities off takes down what is up and starts no more;
+    /// with only the automatic start off, one can still be followed by hand.
+    func testLiveActivitiesCanBeTurnedOff() throws {
+        let app = signInToFixture()
+        _ = try sendInComponentLibrary(app)
+
+        func settings(_ body: () -> Void) {
+            for _ in 0..<4 where !app.buttons["Settings"].firstMatch.isHittable {
+                app.navigationBars.buttons.element(boundBy: 0).tap()
+                sleep(1)
+            }
+            app.buttons["Settings"].firstMatch.tap()
+            let toggle = app.switches["Live Activities"].firstMatch
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            for _ in 0..<5 where !toggle.isHittable { app.swipeUp() }
+            body()
+            app.buttons["Done"].firstMatch.tap()
+            app.staticTexts["Website refresh"].firstMatch.tap()
+            app.staticTexts["Update the component library"].firstMatch.tap()
+            XCTAssertTrue(app.textViews["composer"].waitForExistence(timeout: 10))
+        }
+        func flip(_ label: String) {
+            app.switches[label].firstMatch.switches.firstMatch.tap()
+            sleep(1)
+        }
+        settings {
+            snapshot(app, "32-live-activities-on")
+            flip("Live Activities")
+            XCTAssertFalse(app.switches["Start one for every message I send"].exists)
+            snapshot(app, "33-live-activities-off")
+        }
+        // XCTest waits most of a minute for this menu over a running turn.
+        app.buttons["More"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Transcript"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Stop following on Lock Screen"].exists, "switching off takes it down")
+        XCTAssertFalse(app.buttons["Follow on Lock Screen"].exists, "and offers no other")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.6)).tap() // closes the menu
+        openNotificationCenter(app)
+        snapshotScreen("34-live-activities-off-lock-screen")
+        app.activate()
+
+        settings {
+            flip("Live Activities")
+            flip("Start one for every message I send")
+        }
+        app.buttons["More"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Follow on Lock Screen"].waitForExistence(timeout: 5), "still there to start by hand")
+        app.buttons["Follow on Lock Screen"].tap()
+        openNotificationCenter(app)
+        snapshotScreen("35-live-activity-by-hand")
+        app.activate()
+    }
+
+    private func apiTasks(_ ref: (project: String, session: String)) -> [String] {
+        ((api("GET", "/api/tasks?projectId=\(ref.project)&sessionId=\(ref.session)")?["tasks"] as? [[String: Any]]) ?? []).compactMap { $0["id"] as? String }
     }
 
     private func openNotificationCenter(_ app: XCUIApplication) {

@@ -76,6 +76,14 @@ export function taskCounts(stateDir: string, pid: string, sid: string): TaskCoun
   return counts;
 }
 
+/** The list in one line, for the iPhone's Lock Screen: finished out of all that
+ *  still count, and the one in progress. */
+export function taskProgress(stateDir: string, pid: string, sid: string): { done: number; total: number; now?: string } {
+  const n = taskCounts(stateDir, pid, sid);
+  const now = n.in_progress ? gatewayDb(stateDir).prepare("SELECT title FROM conversation_tasks WHERE project_id=? AND session_id=? AND status='in_progress' ORDER BY position, created_at LIMIT 1").get(pid, sid) as Row | undefined : undefined;
+  return { done: n.done, total: n.open + n.in_progress + n.blocked + n.done, ...(now ? { now: String(now.title) } : {}) };
+}
+
 export function listTasks(stateDir: string, pid: string, sid: string): { tasks: Task[]; counts: TaskCounts; updatedAt: string | null } {
   const db = gatewayDb(stateDir);
   const all = (db.prepare('SELECT * FROM conversation_tasks WHERE project_id=? AND session_id=?').all(pid, sid) as Row[]).map(toTask);

@@ -886,7 +886,7 @@ final class ConversationModel {
                 rows.removeAll { $0.id == rowId }
             } else if reply.status == "failed" || reply.status == "cancelled" {
                 markFailed(rowId, reply.error ?? "The gateway did not accept the message.")
-            } else if LiveTurns.enabled, liveActivity {
+            } else if LiveTurns.automatic, liveActivity {
                 followOnLockScreen()
             }
         } catch {
@@ -904,7 +904,7 @@ final class ConversationModel {
                                 title: conversation?.title ?? "New conversation",
                                 project: project?.name ?? "x056", provider: provider,
                                 steps: isRunning ? steps : 0, activity: isRunning ? activity : nil,
-                                autopilot: app.autopilot[sessionId])
+                                autopilot: app.autopilot[sessionId], tasks: taskList)
     }
 
     private func steer(_ prompt: String, sessionId: String, client: APIClient) async {

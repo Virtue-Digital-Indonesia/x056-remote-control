@@ -66,7 +66,7 @@ struct ConversationView: View {
                             Button("Transcript", systemImage: "terminal") { showTranscript = true }
                             if LiveTurns.shared.isFollowing(sid) {
                                 Button("Stop following on Lock Screen", systemImage: "iphone.slash") {
-                                    Task { await LiveTurns.shared.unfollow(sid) }
+                                    LiveTurns.shared.unfollow(sid)
                                 }
                             } else if model.isWorking, LiveTurns.shared.available {
                                 Button("Follow on Lock Screen", systemImage: "iphone.badge.play") { model.followOnLockScreen() }

@@ -62,6 +62,7 @@ targets:
         NSSpeechRecognitionUsageDescription: Turn what you say to the Bot into text, on this iPhone when it can.
         # A running turn on the Lock Screen (X056Widgets, Shared/TurnActivity.swift).
         NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: true
         # x056://conversation?projectId=…&sessionId=… (a Live Activity's tap).
         CFBundleURLTypes:
           - CFBundleURLName: id.val.x056

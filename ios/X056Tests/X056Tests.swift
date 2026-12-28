@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 @testable import X056
@@ -673,6 +674,74 @@ private func event(_ kind: String, _ data: String, seq: Int = 1, minute: Int = 0
             }
             #expect(ConversationModel.rows(entries).map { $0.ownerHidden ? "hide" : "show" } == c.expected, "\(c.name)")
         }
+    }
+}
+
+/// What the gateway sends the Lock Screen (test/live-activity.test.ts makes
+/// the same contents out of its events).
+@MainActor @Suite struct LiveActivityTests {
+    struct Table: Decodable { let cases: [Case] }
+    struct Case: Decodable {
+        let name: String
+        let content: TurnActivityAttributes.ContentState
+        let facts: String
+        let short: String
+    }
+
+    static let attributes = TurnActivityAttributes(projectId: "p", sessionId: "s", title: "Port the task list and the question card to the phone",
+                                                   project: "X056 Remote Control", provider: "claude")
+
+    static func cases() throws -> [Case] {
+        let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return try JSONDecoder().decode(Table.self, from: Data(contentsOf: root.appending(path: "test/fixtures/live-activity-table.json"))).cases
+    }
+
+    @Test func everyStateReads() throws {
+        let cases = try Self.cases()
+        #expect(cases.count >= 9)
+        for c in cases {
+            #expect(Turn.facts(c.content) == c.facts, "\(c.name)")
+            #expect(c.content.isOver == ["done", "failed", "stopped"].contains(c.content.status), "\(c.name)")
+            if c.content.questionAt != nil { #expect(c.content.asked?.timeIntervalSince1970 == 1_000_000_000, "\(c.name)") }
+        }
+    }
+
+    /// iOS cuts a Lock Screen activity off at 160 points, buttons first.
+    @Test func everyStateFitsTheLockScreen() throws {
+        for c in try Self.cases() {
+            for width in [CGFloat(343), 408] { // an iPhone mini's, a Pro Max's
+                for size in [DynamicTypeSize.large, .accessibility5] {
+                    let view = LockScreenTurn(attributes: Self.attributes, state: c.content)
+                        .padding(.horizontal, 16).padding(.vertical, 12)
+                        .frame(width: width)
+                        .environment(\.dynamicTypeSize, size)
+                    let height = UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+                    #expect(height > 60 && height <= 160, "\(c.name): \(height) points at \(width), \(size)")
+                }
+            }
+        }
+    }
+
+    /// A gateway from before the task list and the buttons.
+    @Test func readsAnOlderGatewaysContent() throws {
+        let s = try JSONDecoder().decode(TurnActivityAttributes.ContentState.self, from: Data(#"{"status":"waiting","steps":2,"startedAt":1000,"endedAt":1060,"detail":"Ship it?"}"#.utf8))
+        #expect(s.tasks == nil && s.options == nil && !s.isOver)
+        #expect(s.asked == Date(timeIntervalSince1970: 1060))
+    }
+
+    /// Off is off: nothing starts by itself, whatever the second switch says.
+    @Test func theSwitchTurnsEverythingOff() {
+        let d = UserDefaults.standard
+        let was = (d.object(forKey: LiveTurns.enabledKey), d.object(forKey: LiveTurns.automaticKey))
+        defer { d.set(was.0, forKey: LiveTurns.enabledKey); d.set(was.1, forKey: LiveTurns.automaticKey) }
+        d.removeObject(forKey: LiveTurns.enabledKey)
+        d.removeObject(forKey: LiveTurns.automaticKey)
+        #expect(LiveTurns.enabled && LiveTurns.automatic)
+        d.set(false, forKey: LiveTurns.automaticKey)
+        #expect(LiveTurns.enabled && !LiveTurns.automatic)
+        d.set(true, forKey: LiveTurns.automaticKey)
+        d.set(false, forKey: LiveTurns.enabledKey)
+        #expect(!LiveTurns.enabled && !LiveTurns.automatic && !LiveTurns.shared.available)
     }
 }
 

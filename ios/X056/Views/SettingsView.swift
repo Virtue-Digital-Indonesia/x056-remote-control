@@ -15,6 +15,7 @@ struct SettingsView: View {
     @State private var notify: DeviceSettings?
     @State private var notifyError: String?
     @AppStorage(LiveTurns.enabledKey) private var liveActivities = true
+    @AppStorage(LiveTurns.automaticKey) private var automaticLive = true
 
     var body: some View {
         NavigationStack {
@@ -41,6 +42,25 @@ struct SettingsView: View {
                     Text("Sign-in")
                 } footer: {
                     Text("A passkey signs you in with \(Biometry.name) and syncs through iCloud Keychain. Passkeys you made in the panel work here too.")
+                }
+                Section {
+                    Toggle("Live Activities", isOn: $liveActivities)
+                    if liveActivities {
+                        Toggle("Start one for every message I send", isOn: $automaticLive)
+                        if !LiveTurns.shared.allowed {
+                            Button("Allow in the iPhone's Settings") {
+                                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Lock Screen")
+                } footer: {
+                    Text(!liveActivities
+                         ? "Nothing from x056 stays on the Lock Screen or in the Dynamic Island. Notifications still arrive."
+                         : !LiveTurns.shared.allowed
+                         ? "Live Activities are off for x056 in the iPhone's Settings."
+                         : "A chat at work shows on the Lock Screen and in the Dynamic Island: the task it is on, a question you can answer there, and what the reply said. It goes away once you open the chat. Any running chat can be followed from its ⋯ menu.")
                 }
                 Section {
                     LabeledContent("This iPhone", value: authLabel)
@@ -87,15 +107,6 @@ struct SettingsView: View {
                     }
                 }
                 Section {
-                    Toggle("Turns I send", isOn: $liveActivities)
-                } header: {
-                    Text("Live Activities")
-                } footer: {
-                    Text(LiveTurns.shared.available
-                         ? "A turn you send from this iPhone shows on the Lock Screen and in the Dynamic Island until it ends: the step it is on, how long it has run, and how it ended. Any running conversation can be followed from its ⋯ menu."
-                         : "Live Activities are off for x056 in the iPhone's Settings.")
-                }
-                Section {
                     Button("Sign out", role: .destructive) { confirmSignOut = true }
                 } footer: {
                     Text("x056 \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""))")
@@ -105,6 +116,7 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task { await refresh() }
+            .onChange(of: liveActivities) { if !liveActivities { LiveTurns.shared.endAll() } }
             .confirmationDialog("Sign out of this gateway?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) { Task { await app.signOut(); dismiss() } }
             }
