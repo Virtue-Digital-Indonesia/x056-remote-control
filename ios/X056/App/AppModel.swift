@@ -143,6 +143,16 @@ final class AppModel {
             drafts = [:]
             draftKeys = []
         }
+        // `-X056Fixture http://127.0.0.1:8768 <token>` opens signed in to a
+        // fixture gateway. Loopback only, so it can never reach a real one.
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-X056Fixture"), i + 2 < args.count,
+           let url = URL(string: args[i + 1]), ["127.0.0.1", "localhost"].contains(url.host() ?? "") {
+            UserDefaults.standard.set(url.absoluteString, forKey: "server")
+            UserDefaults.standard.set(0, forKey: "lastSeq")
+            Keychain.delete("session")
+            Keychain.write("token", args[i + 2])
+        }
         #endif
         server = UserDefaults.standard.string(forKey: "server").flatMap(URL.init(string:))
         credential = Keychain.read("session").map(Credential.session) ?? Keychain.read("token").map(Credential.token)
@@ -541,6 +551,23 @@ final class AppModel {
         _ = try? await client?.post("/api/questions/dismiss", DismissQuestionBody(projectId: q.projectId, sessionId: q.sessionId, at: q.at))
         questions[q.sessionId] = nil
         markRead(q.projectId, q.sessionId)
+    }
+
+    /// "Done" on one needs-you flag; the rest of the card stays. False when
+    /// the gateway did not take it, and the flag stays too.
+    func finishFlag(_ q: PendingQuestion, _ part: QuestionPart) async -> Bool {
+        guard let client else { return false }
+        do {
+            // A flag without an id (none is sent today) can only close its whole card.
+            try await client.post("/api/questions/dismiss", DismissQuestionBody(projectId: q.projectId, sessionId: q.sessionId, at: q.at, ids: part.id.map { [$0] }))
+        } catch {
+            return false
+        }
+        // The stream may have brought what is left already.
+        guard let open = questions[q.sessionId], open.at == q.at, open.parts.contains(where: { $0.key == part.key }) else { return true }
+        questions[q.sessionId] = part.id == nil ? nil : open.without(part)
+        if questions[q.sessionId] == nil { markRead(q.projectId, q.sessionId) }
+        return true
     }
 
     /// Clear a failed or parked outcome without sending anything.

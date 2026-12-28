@@ -232,6 +232,29 @@ struct QuestionPart: Decodable, Sendable, Hashable {
     let options: [String]?
     /// Stable per item: an agent's edit or a partial answer keeps it.
     var id: String? = nil
+    /// "attention": not a question but a flag (`flag_needs_me`), something the
+    /// owner has to do. It has no answer, only Done.
+    var kind: String? = nil
+    /// What it takes: sign_in, approve, review, unblock or decide.
+    var action: String? = nil
+    var link: String? = nil
+
+    var isFlag: Bool { kind == "attention" }
+    var actionLabel: String? {
+        switch action {
+        case "sign_in": return "Sign in"
+        case "approve": return "Approve"
+        case "review": return "Review"
+        case "unblock": return "Unblock"
+        case "decide": return "Decide"
+        default: return nil
+        }
+    }
+    /// Only a web address: the link comes from an agent.
+    var url: URL? {
+        guard let link, let u = URL(string: link), ["http", "https"].contains(u.scheme?.lowercased() ?? "") else { return nil }
+        return u
+    }
 
     /// What an answer typed into the card is kept under.
     var key: String { id ?? question }
@@ -246,11 +269,27 @@ struct PendingQuestion: Decodable, Sendable, Hashable {
     let at: String
     /// The single question's item id (the first item's, for a batch).
     var id: String? = nil
+    /// A single flag's fields, as on QuestionPart.
+    var kind: String? = nil
+    var action: String? = nil
+    var link: String? = nil
 
     /// The parts to render: `questions` when the model asked several.
     var parts: [QuestionPart] {
         if let questions, questions.count > 1 { return questions }
-        return [QuestionPart(question: question, options: options, id: id)]
+        return [QuestionPart(question: question, options: options, id: id, kind: kind, action: action, link: link)]
+    }
+    /// What is waiting to be done, and what is waiting for an answer.
+    var flags: [QuestionPart] { parts.filter(\.isFlag) }
+    var asks: [QuestionPart] { parts.filter { !$0.isFlag } }
+
+    /// The card without one item; nil when it was the last.
+    func without(_ part: QuestionPart) -> PendingQuestion? {
+        let rest = parts.filter { $0.key != part.key }
+        guard let first = rest.first else { return nil }
+        return PendingQuestion(projectId: projectId, sessionId: sessionId, question: first.question, options: first.options,
+                               questions: rest.count > 1 ? rest : nil, at: at, id: first.id,
+                               kind: first.kind, action: first.action, link: first.link)
     }
 }
 
@@ -465,6 +504,8 @@ struct DismissQuestionBody: Encodable, Sendable {
     let projectId: String
     let sessionId: String
     let at: String
+    /// Only these items; nil closes the whole card.
+    var ids: [String]? = nil
 }
 
 struct DecideBody: Encodable, Sendable {

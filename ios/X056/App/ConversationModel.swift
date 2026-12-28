@@ -21,6 +21,10 @@ struct ChatRow: Identifiable, Equatable {
     var sender: String?
     /// Who sent a user row (`bot_event`, `bot_brief`, `advisor`, ...); nil for a person.
     var senderKind: String?
+    /// That sender's bare name ("Valid Deployment"), for "3 hidden messages from ...".
+    var senderName: String?
+    /// Put into a turn that was already running: never the start of one.
+    var steered = false
     /// Sent from this phone, not yet seen in the stream.
     var pending = false
     var failed = false
@@ -40,40 +44,66 @@ struct ChatRow: Identifiable, Equatable {
     /// owner did not ask for: folded away until "Show hidden messages", unless
     /// the turn was marked for the owner.
     var ownerHidden = false
-    /// The messageId of the message that started this row's turn (an agent's).
+    /// On every row of a turn an agent started: the messageId of the message
+    /// that started it.
     var turnId: String?
     /// On an agent turn's reply: who it replies to.
     var replyTo: String?
     /// The journal's messageId, where a live line must not repeat its history
-    /// row (`question-action:<id>`, `session-reset:<id>`).
+    /// row (`question-action:<id>`, `session-reset:<id>`, `task:<id>:...`).
     var messageId: String?
+    /// The server's time for it, as sent.
+    var ts: String?
+
+    /// Whether an event that says `text` at `ts` is this very row, already
+    /// here from the history. The same words later are another message:
+    /// "Done." answers more than one turn. (The transcript's time and the
+    /// event's are both the server's, moments apart.)
+    func holds(_ role: Role, _ text: String, at ts: String?) -> Bool {
+        guard self.role == role, self.text == text else { return false }
+        guard let mine = self.ts.flatMap(AppModel.isoDate), let its = ts.flatMap(AppModel.isoDate) else { return true }
+        return its.timeIntervalSince(mine) < 5
+    }
 }
 
-/// The Bot chat keeps quiet by default. This is the panel's rule, row for
-/// row (rc-chat.js botRowVisibility / botRowKind, whose comment is the spec):
-/// a turn starts at each user row and takes its sender kind; "keep" rows (an
-/// error, "Bot needs you:") always show; "system" rows (a relay checkpoint,
-/// "Bot status:") always hide; a digest turn (`bot_event`) hides everything;
-/// a morning-brief turn (`bot_brief`) shows only its last reply, as the
-/// brief; an advisor turn hides only its trigger; anything else shows.
+/// The Bot chat keeps quiet by default. This is `server/bot-view.ts`, whose
+/// comment is the spec, over the app's rows; both pass the cases in
+/// test/fixtures/bot-view-table.json. A turn starts at each user row that is
+/// not a steer and takes its sender kind; "keep" rows (an error, a "needs you"
+/// notice, the Bot's message to the owner, a task line) always show; "system"
+/// rows (a relay checkpoint, a routine notice) and an agent's steer always
+/// hide; a digest or an agent's turn hides everything; a morning-brief turn
+/// shows only its last reply; an advisor turn hides only its trigger.
 enum BotHistory {
     /// The turn kinds that are the gateway or a helper talking to the Bot.
     static let turnKinds: Set<String> = ["bot_event", "bot_brief", "advisor"]
+    /// Senders that are another agent, the Bot's own scheduled tasks included.
+    static let agentKinds: Set<String> = ["conversation", "mcp", "delegate", "automation"]
     /// Queue items the person never needs to see waiting.
     static let quietQueue: Set<String> = ["bot_event", "bot_brief"]
 
-    enum RowKind { case keep, system, trigger, reply, tool, other }
+    enum RowKind { case keep, system, steer, trigger, reply, tool, other }
     /// A row that is not plainly shown: hidden until "Show system messages",
     /// or the morning brief.
     enum State { case show, hide, brief }
 
     static func kind(_ r: ChatRow) -> RowKind {
-        if r.role == .error { return .keep }
+        if r.ownerMessage || r.role == .error { return .keep }
         if r.role == .notice {
-            if r.text.hasPrefix("Bot needs you:") { return .keep }
-            if r.text.hasPrefix("Bot status:") { return .system }
+            if ConversationModel.alwaysShows(r.messageId) { return .keep }
+            // By the flag, not the words: the Bot can be renamed. A live notice
+            // has no messageId, only the journal's wording.
+            if r.messageId?.hasPrefix("bot-notice:") == true { return r.needsYou ? .keep : .system }
+            if r.messageId == nil {
+                if r.text.hasPrefix("Bot needs you:") { return .keep }
+                if r.text.hasPrefix("Bot status:") { return .system }
+            }
         }
-        if r.role == .user { return .trigger }
+        if r.role == .user {
+            guard r.steered else { return .trigger }
+            let k = r.senderKind ?? ""
+            return agentKinds.contains(k) || turnKinds.contains(k) ? .steer : .keep
+        }
         if isCheckpoint(r.text) { return .system }
         switch r.role {
         case .assistant: return .reply
@@ -87,15 +117,20 @@ enum BotHistory {
     static func visibility(_ kind: RowKind, turn: String, lastReply: Bool = true) -> State {
         switch kind {
         case .keep: return .show
-        case .system: return .hide
+        case .system, .steer: return .hide
         default: break
         }
         switch turn {
-        case "bot_event": return .hide
+        case "bot_event", "agent": return .hide
         case "bot_brief": return kind == .reply && lastReply ? .brief : .hide
         case "advisor": return kind == .trigger ? .hide : .show
         default: return .show
         }
+    }
+
+    static func turn(_ senderKind: String?) -> String {
+        guard let k = senderKind else { return "" }
+        return turnKinds.contains(k) ? k : agentKinds.contains(k) ? "agent" : ""
     }
 
     /// Every row that is not plainly shown, by id.
@@ -108,7 +143,7 @@ enum BotHistory {
             if k == .trigger {
                 if let b = brief { out[b] = .brief }
                 brief = nil
-                turn = turnKinds.contains(r.senderKind ?? "") ? r.senderKind ?? "" : ""
+                turn = Self.turn(r.senderKind)
             }
             if turn == "bot_brief", k == .reply {
                 // A newer reply makes the one before it commentary.
@@ -132,15 +167,44 @@ enum BotHistory {
     }
 }
 
-/// What the list draws: a row, or a run of consecutive tool calls folded together.
+/// Consecutive rows the owner is not shown, drawn as one line that says so.
+struct HiddenRun: Equatable {
+    /// Its rows, oldest first.
+    let ids: [UUID]
+    /// Messages among them; tool calls are not counted.
+    let messages: Int
+    /// The one sender behind all of it, when there is one.
+    let from: String?
+
+    /// The panel's wording.
+    var label: String {
+        let what = messages == 0 ? "Hidden activity" : messages == 1 ? "1 hidden message" : "\(messages) hidden messages"
+        return what + (from.map { " from \($0)" } ?? "")
+    }
+
+    init(_ rows: [ChatRow]) {
+        ids = rows.map(\.id)
+        messages = rows.count { $0.role == .user || $0.role == .assistant }
+        var names = Set(rows.compactMap { $0.role == .user ? $0.senderName : nil })
+        // A run that starts mid-turn has no trigger to name its sender.
+        if names.isEmpty { names = Set(rows.compactMap(\.replyTo)) }
+        from = names.count == 1 ? names.first : nil
+    }
+}
+
+/// What the list draws: a row, a run of consecutive tool calls folded
+/// together, or the line that stands for rows kept out of view.
 enum DisplayItem: Identifiable, Equatable {
     case row(ChatRow)
     case steps([ChatRow])
+    case hidden(HiddenRun)
 
     var id: UUID {
         switch self {
         case .row(let r): return r.id
         case .steps(let rs): return rs[0].id
+        // The end of the run: it stays put while earlier pages extend its start.
+        case .hidden(let h): return h.ids[h.ids.count - 1]
         }
     }
 }
@@ -158,6 +222,9 @@ final class ConversationModel {
     /// Counts sends from this phone; the view follows to the end on each.
     var sendCount = 0
     var loadError: String?
+    /// A history page has arrived, so an empty screen means there is nothing.
+    private(set) var loaded = false
+    /// Nothing older on the gateway.
     var done = false
     var sendError: String?
     /// The tool call in progress, for the working line.
@@ -172,6 +239,9 @@ final class ConversationModel {
     var draftAccount: String?
 
     @ObservationIgnored private var cursor: Int?
+    /// How many rows back a reload reads: the first page, plus every earlier
+    /// one asked for.
+    @ObservationIgnored private var span = 80
     @ObservationIgnored let app: AppModel
     /// This conversation's task list (strip above the composer + sheet).
     let taskList: TaskListStore
@@ -195,14 +265,21 @@ final class ConversationModel {
     var isWorking: Bool { isRunning || isBackground }
     var question: PendingQuestion? { sessionId.flatMap { app.questions[$0] } }
     var isBot: Bool { project?.isBot ?? false }
-    /// The Bot's system rows, folded away until asked for (BotHistory).
-    var showSystemHistory = false
-    /// How each of the Bot's rows shows; empty elsewhere. The gateway's own
-    /// `botView` decides where a row has one (history); the port in
-    /// BotHistory covers the rows that arrived live. An agent turn the live
-    /// rule hid stays hidden.
-    var botStates: [UUID: BotHistory.State] {
-        guard isBot else { return [:] }
+    /// Every hidden row on request (the More menu); `revealed` is the same for
+    /// one run, opened where it stands.
+    private(set) var showSystemHistory = false
+    private(set) var revealed: Set<UUID> = []
+    var showsHidden: Bool { showSystemHistory || !revealed.isEmpty }
+    /// The list draws every row it holds, so a run opens this many at a time,
+    /// the newest first.
+    static let revealStep = 60
+    /// How each of the Bot's rows shows; empty elsewhere.
+    var botStates: [UUID: BotHistory.State] { isBot ? Self.botStates(rows) : [:] }
+
+    /// The gateway's own `botView` decides where a row has one (history); the
+    /// port in BotHistory covers the rows that arrived live. An agent turn the
+    /// live rule hid stays hidden.
+    static func botStates(_ rows: [ChatRow]) -> [UUID: BotHistory.State] {
         let local = BotHistory.states(rows)
         var out: [UUID: BotHistory.State] = [:]
         for r in rows {
@@ -216,11 +293,13 @@ final class ConversationModel {
         }
         return out
     }
-    /// The rows folded away until "Show hidden messages": the Bot's
-    /// `botStates`, in any other conversation the agent turns the owner did
-    /// not ask for.
-    var hiddenIDs: Set<UUID> {
-        if isBot { return Set(botStates.filter { $0.value == .hide }.keys) }
+
+    /// The rows kept out of view: the Bot's `botStates`, in any other
+    /// conversation the agent turns the owner did not ask for.
+    var hiddenIDs: Set<UUID> { hiddenIDs(rows) }
+
+    private func hiddenIDs(_ rows: [ChatRow]) -> Set<UUID> {
+        if isBot { return Set(Self.botStates(rows).filter { $0.value == .hide }.keys) }
         return Set(rows.filter(\.ownerHidden).map(\.id))
     }
     /// How many messages that is (tool calls are not counted).
@@ -228,9 +307,23 @@ final class ConversationModel {
         let ids = hiddenIDs
         return ids.isEmpty ? 0 : rows.filter { ids.contains($0.id) && $0.role != .action }.count
     }
-    /// The turn the live stream is in: its trigger's messageId, whether the
-    /// owner sees it, and who started it. Nil outside an agent turn.
-    @ObservationIgnored private var liveTurn: (id: String?, sender: String?)?
+
+    /// Open a run in place, its newest `revealStep` rows.
+    func reveal(_ run: HiddenRun) { revealed.formUnion(run.ids.suffix(Self.revealStep)) }
+
+    func setShowsHidden(_ on: Bool) {
+        showSystemHistory = on
+        if !on { revealed = [] }
+    }
+
+    /// The turn the live stream is in when an agent started it: its trigger's
+    /// messageId, who sent it, and whether it was marked for the owner.
+    private struct AgentTurn {
+        var id: String?
+        var sender: String?
+        var shown = false
+    }
+    @ObservationIgnored private var liveTurn: AgentTurn?
     var queued: [QueueItem] { sessionId.map { app.queued(projectId, $0) } ?? [] }
     var model: String { sessionId == nil ? draftModel : (conversation?.model ?? "") }
     var effort: String { sessionId == nil ? draftEffort : (conversation?.effort ?? "") }
@@ -247,60 +340,153 @@ final class ConversationModel {
     }
 
     var items: [DisplayItem] {
+        // The Bot's chat stays quiet: no line where its system rows are.
+        Self.items(rows, hidden: hiddenIDs, revealed: revealed, all: showSystemHistory, marks: !isBot || showsHidden)
+    }
+
+    /// `marks`: say where rows are kept out of view.
+    static func items(_ rows: [ChatRow], hidden: Set<UUID>, revealed: Set<UUID> = [], all: Bool = false, marks: Bool = true) -> [DisplayItem] {
         var out: [DisplayItem] = []
-        var run: [ChatRow] = []
-        let hidden = showSystemHistory ? [] : hiddenIDs
-        for r in rows where !hidden.contains(r.id) {
-            if r.role == .action { run.append(r); continue }
-            if !run.isEmpty { out.append(.steps(run)); run = [] }
+        var steps: [ChatRow] = [], fold: [ChatRow] = [], run: [ChatRow] = []
+        func endSteps() {
+            if !steps.isEmpty { out.append(.steps(steps)); steps = [] }
+        }
+        func show(_ r: ChatRow) {
+            if r.role == .action { steps.append(r); return }
+            endSteps()
             out.append(.row(r))
         }
-        if !run.isEmpty { out.append(.steps(run)) }
+        func endFold() {
+            if marks, !fold.isEmpty {
+                endSteps()
+                out.append(.hidden(HiddenRun(fold)))
+            }
+            fold = []
+        }
+        // A run of hidden rows is over: draw the opened ones, fold the rest.
+        func endRun() {
+            let newest = run.count - (all ? revealStep : 0)
+            for (i, r) in run.enumerated() {
+                if revealed.contains(r.id) || (all && i >= newest) { endFold(); show(r) } else { fold.append(r) }
+            }
+            endFold()
+            run = []
+        }
+        for r in rows {
+            if hidden.contains(r.id) { run.append(r); continue }
+            endRun()
+            show(r)
+        }
+        endRun()
+        endSteps()
         return out
     }
 
     // MARK: history
+
+    /// A page can be all agent traffic, which drew an empty screen. So a load
+    /// goes on until this many messages are for the owner,
+    private static let enoughMessages = 8
+    /// or it has read this many pages or waited this long; the rest is behind
+    /// "Show earlier messages".
+    private static let maxPages = 8
+    private static let patience = Duration.seconds(4)
+
+    /// History ending at `before` (nil: the newest), as far back as `limit`
+    /// rows and `enoughMessages` need.
+    private func history(_ client: APIClient, _ sessionId: String, limit: Int, before: Int? = nil) async throws -> (rows: [ChatRow], cursor: Int?, done: Bool) {
+        var entries: [HistoryEntry] = []
+        var cursor = before
+        let start = ContinuousClock.now
+        for n in 0..<Self.maxPages {
+            // The gateway serves at most 500 rows at a time.
+            let want = n == 0 ? min(limit, 500) : max(200, min(limit - entries.count, 500))
+            var query = ["projectId": projectId, "sessionId": sessionId, "limit": String(want)]
+            if let cursor { query["before"] = String(cursor) }
+            let page: HistoryPage
+            do {
+                page = try await client.get("/api/conversations/history-page", query: query, as: HistoryPage.self)
+            } catch {
+                if n == 0 { throw error }
+                break // what did arrive is worth showing; the button asks again
+            }
+            entries = page.rows + entries
+            // A cursor that does not move back has nothing older to give.
+            let moved = page.cursor.map { c in cursor.map { c < $0 } ?? true } ?? false
+            cursor = page.cursor
+            let rows = Self.rows(entries)
+            if page.done ?? true || !moved { return (rows, cursor, true) }
+            if entries.count >= limit, readable(rows) >= Self.enoughMessages { break }
+            if ContinuousClock.now - start > Self.patience { break }
+        }
+        return (Self.rows(entries), cursor, false)
+    }
+
+    /// Messages the owner sees among `rows`.
+    private func readable(_ rows: [ChatRow]) -> Int {
+        let hidden = hiddenIDs(rows)
+        return rows.count { ($0.role == .user || $0.role == .assistant || $0.role == .error) && !hidden.contains($0.id) }
+    }
 
     func load() async {
         guard let sessionId, let client = app.client, rows.isEmpty, !loading else { return }
         loading = true
         defer { loading = false }
         do {
-            let page = try await client.get("/api/conversations/history-page", query: ["projectId": projectId, "sessionId": sessionId, "limit": "80"], as: HistoryPage.self)
-            rows = Self.rows(page.rows)
-            restoreLiveTurn()
-            cursor = page.cursor
-            done = page.done ?? true
+            let page = try await history(client, sessionId, limit: span)
+            take(page, over: [])
             loadError = nil
         } catch {
             loadError = error.localizedDescription
         }
     }
 
-    /// After a reconnect: the newest page is the truth; events from here on add to it.
+    /// After a reconnect: the newest page is the truth; events from here on add
+    /// to it. It reaches as far back as "Show earlier messages" had gone.
     func reload() async {
         guard let sessionId, let client = app.client else { return }
-        guard let page = try? await client.get("/api/conversations/history-page", query: ["projectId": projectId, "sessionId": sessionId, "limit": "80"], as: HistoryPage.self) else { return }
-        let unsent = rows.filter { $0.pending || $0.failed }
+        let old = rows
+        guard let page = try? await history(client, sessionId, limit: span) else { return }
+        take(page, over: old)
+    }
+
+    /// Replace `old` with a fresh page, keeping what is not on the gateway yet:
+    /// unsent messages, and rows that arrived while the page was on its way.
+    private func take(_ page: (rows: [ChatRow], cursor: Int?, done: Bool), over old: [ChatRow]) {
+        // (A tool call can fail too; only a message can be unsent.)
+        func unsent(_ r: ChatRow) -> Bool { r.role == .user && (r.pending || r.failed) }
+        let known = Set(old.map(\.id))
+        let tail = page.rows.suffix(20)
+        let arrived = rows.filter { r in
+            !known.contains(r.id) && !unsent(r) && !tail.contains { t in
+                t.holds(r.role, r.text, at: r.ts) || (t.messageId != nil && t.messageId == r.messageId)
+            }
+        }
         // Fresh ids for every row made the list drop each measured height
         // and guess again: the last message ended under the composer, and
         // scrolling to it sprang back.
-        let next = Self.keepingIDs(Self.rows(page.rows), from: rows.filter { !$0.pending && !$0.failed }) + unsent
-        if next != rows { rows = next }
-        restoreLiveTurn()
+        let next = Self.keepingIDs(page.rows, from: old.filter { !unsent($0) }) + arrived + rows.filter(unsent)
         cursor = page.cursor
-        done = page.done ?? true
+        done = page.done
+        if next != rows { rows = next }
+        loaded = true
+        restoreLiveTurn()
     }
+
+    var canLoadOlder: Bool { sessionId != nil && loaded && !done }
 
     func loadOlder() async {
         guard let sessionId, let client = app.client, let cursor, !done, !loadingOlder else { return }
         loadingOlder = true
         defer { loadingOlder = false }
         do {
-            let page = try await client.get("/api/conversations/history-page", query: ["projectId": projectId, "sessionId": sessionId, "limit": "60", "before": String(cursor)], as: HistoryPage.self)
-            rows = Self.rows(page.rows) + rows
+            let page = try await history(client, sessionId, limit: 60, before: cursor)
+            // A reload in the meantime moved the start of the list.
+            guard self.cursor == cursor else { return }
+            rows = page.rows + rows
+            span = min(span + page.rows.count, 1000)
             self.cursor = page.cursor
-            done = page.done ?? true
+            done = page.done
         } catch {
             loadError = error.localizedDescription
         }
@@ -333,7 +519,7 @@ final class ConversationModel {
             if h.role == "user", h.steered != true {
                 turn = h.ownerTurn == "agent" ? h.sender?.messageId : nil
             }
-            if r.ownerHidden || r.replyTo != nil { r.turnId = turn }
+            r.turnId = turn
             out.append(r)
         }
         return out
@@ -342,26 +528,31 @@ final class ConversationModel {
     static func row(_ h: HistoryEntry) -> ChatRow? {
         guard var r = baseRow(h) else { return nil }
         r.messageId = h.messageId
+        r.ts = h.ts
         r.botView = h.botView
         r.botLabel = h.botLabel
         r.ownerMessage = h.ownerMessage == true
         r.needsYou = h.needsYou == true
-        // An error banner is always shown, whatever the turn, and so is an
-        // agent's edit or close of a question card.
-        let questionAction = Self.isQuestionAction(h.messageId)
-        r.ownerHidden = h.ownerView == "hide" && r.role != .error && !questionAction
-        if questionAction { r.botView = "show" }
+        r.steered = h.steered == true
+        // An error banner is always shown, whatever the turn.
+        let always = Self.alwaysShows(h.messageId)
+        r.ownerHidden = h.ownerView == "hide" && r.role != .error && !always
+        if always { r.botView = "show" }
         if h.ownerTurn == "agent", r.role == .assistant { r.replyTo = h.ownerSender }
         return r
     }
 
-    static func isQuestionAction(_ id: String?) -> Bool { id?.hasPrefix("question-action:") == true }
+    /// The lines every turn shows: an agent's edit or close of a question card,
+    /// and a task that started, finished or got blocked.
+    nonisolated static func alwaysShows(_ id: String?) -> Bool {
+        id?.hasPrefix("question-action:") == true || id?.hasPrefix("task:") == true
+    }
 
     private static func baseRow(_ h: HistoryEntry) -> ChatRow? {
         let text = h.text ?? ""
         let sender = h.sender.flatMap(senderLabel)
         switch h.role {
-        case "user": return ChatRow(role: .user, text: text, attachments: h.attachments ?? [], sender: sender, senderKind: h.sender?.kind)
+        case "user": return ChatRow(role: .user, text: text, attachments: h.attachments ?? [], sender: sender, senderKind: h.sender?.kind, senderName: h.sender.map(ownerSenderName))
         case "assistant": return text.isEmpty ? nil : ChatRow(role: .assistant, text: text)
         case "action": return ChatRow(role: .action, text: text, detail: h.detail)
         case "error": return ChatRow(role: .error, text: text)
@@ -381,41 +572,68 @@ final class ConversationModel {
         case "mcp": return "Via MCP"
         case "advisor": return "Advisor"
         case "delegate": return "Delegate reports"
+        case "recap": return "Recap requested by the gateway"
+        case "limit_resume": return "Auto-continue after a usage limit"
+        case "task_check": return "Task list check"
+        case "bot_event": return "Bot digest"
+        case "bot_brief": return "Morning brief"
         default: return nil
         }
     }
 
-    /// Who started an agent's turn, for "reply to ...".
+    /// Who started an agent's turn, for "reply to ..." (server/owner-view.ts
+    /// ownerSenderLabel).
     static func ownerSenderName(_ s: Sender) -> String {
-        s.conversationTitle ?? s.projectName ?? senderLabel(s)?.replacingOccurrences(of: "From ", with: "") ?? "another conversation"
+        if let t = s.conversationTitle ?? s.projectName, !t.isEmpty { return t }
+        switch s.kind {
+        case "conversation": return "another conversation"
+        case "automation": return "a scheduled task"
+        case "delegate": return "delegates"
+        case "mcp": return "MCP"
+        case "task_check": return "the task list check"
+        default: return "an external sender"
+        }
     }
 
-    /// The senders whose turns the owner did not ask for.
-    static let agentKinds: Set<String> = ["conversation", "mcp", "delegate", "automation"]
+    /// The senders whose turns the owner did not ask for. `task_check` is the
+    /// gateway checking the task list after the owner replied.
+    static let agentKinds: Set<String> = ["conversation", "mcp", "delegate", "automation", "task_check"]
+
+    /// An agent's message. One from this very conversation is a continuation
+    /// of its own work, except in the Bot's chat, where that is still traffic.
+    private func isAgent(_ s: Sender?) -> Bool {
+        guard let s, let kind = s.kind, Self.agentKinds.contains(kind) else { return false }
+        return isBot || s.sessionId == nil || s.sessionId != sessionId
+    }
 
     /// A row the live stream adds to the turn it is in: hidden when that turn is.
     private func inTurn(_ row: ChatRow) -> ChatRow {
         guard let t = liveTurn else { return row }
         var r = row
-        r.ownerHidden = true
+        r.ownerHidden = !t.shown
         r.turnId = t.id
         if r.role == .assistant { r.replyTo = t.sender }
         return r
     }
 
-    /// Opened mid-turn: when the running turn was started by an agent (the last
-    /// real user row is a hidden trigger), the rest of it stays hidden too.
+    /// The turn the next live row belongs to, read off the page: a reply the
+    /// background work wakes belongs to the last turn too, running or not.
     private func restoreLiveTurn() {
-        guard isRunning, liveTurn == nil,
-              let t = rows.last(where: { $0.role == .user && !($0.ownerHidden && $0.turnId == nil) }),
-              t.ownerHidden, let id = t.turnId else { return }
-        liveTurn = (id, t.sender?.replacingOccurrences(of: "From ", with: ""))
+        liveTurn = nil
+        if let t = rows.last(where: { $0.role == .user && !$0.steered && !$0.pending && !$0.failed }) {
+            if t.ownerHidden || t.turnId != nil {
+                liveTurn = AgentTurn(id: t.turnId, sender: t.senderName, shown: !t.ownerHidden)
+            }
+        } else if let r = rows.last(where: { $0.ownerHidden }) {
+            // A page that never reached the start of a long agent turn.
+            liveTurn = AgentTurn(id: nil, sender: r.replyTo)
+        }
     }
 
     /// The turn `id` is for the owner after all: show its rows.
     private func showTurn(_ id: String) {
         for i in rows.indices where rows[i].turnId == id && rows[i].ownerHidden { rows[i].ownerHidden = false }
-        if liveTurn?.id == id { liveTurn = nil }
+        if liveTurn?.id == id { liveTurn?.shown = true }
     }
 
     /// A journal row with an `advisor` payload: a Jev pick, a delegate
@@ -453,6 +671,8 @@ final class ConversationModel {
 
     func apply(_ e: GatewayEvent) {
         let d = e.data
+        let had = rows.count
+        defer { for i in rows.indices.dropFirst(had) where rows[i].ts == nil { rows[i].ts = e.ts } }
         switch e.kind {
         case "session_started":
             banner = nil
@@ -461,37 +681,46 @@ final class ConversationModel {
             let text = d["displayPrompt"]?.string ?? d["prompt"]?.string ?? ""
             let reqId = d["requestId"]?.string
             let from = d["sender"]?.decode(Sender.self)
-            // An agent's message (not this conversation talking to itself) starts
-            // a turn the owner does not see unless it is marked for them.
-            var hidden = false
-            if let from, let kind = from.kind, Self.agentKinds.contains(kind), from.sessionId != sessionId {
-                liveTurn = (from.messageId, Self.ownerSenderName(from))
-                hidden = true
-            } else {
-                liveTurn = nil
-            }
+            // An agent's message starts a turn the owner does not see unless it
+            // is marked for them.
+            let hidden = isAgent(from)
+            liveTurn = hidden ? AgentTurn(id: from?.messageId, sender: from.map(Self.ownerSenderName)) : nil
             if let i = rows.firstIndex(where: { $0.pending && ($0.requestId == reqId || $0.text == text) }) ?? (hidden ? nil : rows.firstIndex(where: \.pending)) {
                 rows[i].pending = false
-            } else if !repeatsTail(.user, text) {
+                rows[i].ts = e.ts
+            } else if !repeatsTail(.user, text, e.ts) {
                 let attachments = d["attachments"]?.decode([AttachmentRef].self) ?? []
-                var row = ChatRow(role: .user, text: text, attachments: attachments, sender: from.flatMap(Self.senderLabel), senderKind: from?.kind)
-                if hidden { row = inTurn(row) }
-                rows.append(row)
+                let row = ChatRow(role: .user, text: text, attachments: attachments, sender: from.flatMap(Self.senderLabel), senderKind: from?.kind, senderName: from.map(Self.ownerSenderName))
+                rows.append(inTurn(row))
+            }
+        case "steered":
+            // An agent put text into the running turn. (What the owner steers
+            // from here is added when it is sent.) It never starts a turn: in
+            // the owner's turn only this row hides, in an agent's it goes along.
+            if let id = d["messageId"]?.string, let text = d["text"]?.string, !text.isEmpty {
+                let from = d["sender"]?.decode(Sender.self)
+                var row = ChatRow(role: .user, text: text, sender: from.flatMap(Self.senderLabel), senderKind: from?.kind, senderName: from.map(Self.ownerSenderName))
+                row.steered = true
+                if isAgent(from) {
+                    row = inTurn(row)
+                    if liveTurn == nil { row.ownerHidden = true }
+                }
+                appendLine(row, messageId: id)
             }
         case "bot_notice":
             // The journal keeps it as this same text, so a reload matches it.
             let n = d["notice"]
             let needsYou = n?["tier"]?.string == "urgent" || n?["category"]?.string == "needs_you" || d["tier"]?.string == "urgent"
             let text = (needsYou ? "Bot needs you: " : "Bot status: ") + (d["title"]?.string ?? "Bot") + "\n" + (d["body"]?.string ?? "")
-            if !repeatsTail(.notice, text) { rows.append(ChatRow(role: .notice, text: text)) }
+            if !repeatsTail(.notice, text, e.ts) { rows.append(ChatRow(role: .notice, text: text)) }
         case "assistant_text":
-            if let text = d["text"]?.string, !text.isEmpty, !repeatsTail(.assistant, text) {
+            if let text = d["text"]?.string, !text.isEmpty, !repeatsTail(.assistant, text, e.ts) {
                 rows.append(inTurn(ChatRow(role: .assistant, text: text)))
             }
         case "bot_message":
             // The Bot wrote to the owner (an FYI; a needs-you one also arrives
             // as a question).
-            if let text = d["text"]?.string, !text.isEmpty, !repeatsTail(.assistant, text) {
+            if let text = d["text"]?.string, !text.isEmpty, !repeatsTail(.assistant, text, e.ts) {
                 var row = ChatRow(role: .assistant, text: text)
                 row.ownerMessage = true
                 row.needsYou = d["needsYou"]?.bool == true
@@ -505,6 +734,13 @@ final class ConversationModel {
                 var row = ChatRow(role: .notice, text: text)
                 row.botView = "show"
                 appendLine(row, messageId: "question-action:" + id)
+            }
+        case "task_notice":
+            // A task started, finished or got blocked: a line in every turn.
+            if let id = d["messageId"]?.string, Self.alwaysShows(id), let text = d["text"]?.string, !text.isEmpty {
+                var row = ChatRow(role: .notice, text: text)
+                row.botView = "show"
+                appendLine(row, messageId: id)
             }
         case "session_reset":
             // The transcript was gone, so the conversation went on in a fresh session.
@@ -543,7 +779,7 @@ final class ConversationModel {
             for i in rows.indices where rows[i].inFlight { rows[i].inFlight = false }
             if d["forOwner"]?.bool == true, let id = d["triggerMessageId"]?.string { showTurn(id) }
             let status = d["status"]?.string ?? ""
-            if status == "failed" || status == "parked", let reason = d["reason"]?.string, !repeatsTail(.error, reason) {
+            if status == "failed" || status == "parked", let reason = d["reason"]?.string, !repeatsTail(.error, reason, e.ts) {
                 rows.append(ChatRow(role: .error, text: reason))
             }
         case "session_error", "message_rejected":
@@ -552,7 +788,7 @@ final class ConversationModel {
                 rows[i].pending = false
                 rows[i].failed = true
             }
-            if let m = d["message"]?.string, !repeatsTail(.error, m) { rows.append(ChatRow(role: .error, text: m)) }
+            if let m = d["message"]?.string, !repeatsTail(.error, m, e.ts) { rows.append(ChatRow(role: .error, text: m)) }
         case "supervisor":
             banner = Self.supervisorLine(d) ?? banner
         case "tasks_changed":
@@ -565,17 +801,18 @@ final class ConversationModel {
         }
     }
 
-    /// A line the journal keeps under `messageId`, so a reload matches it.
+    /// A line the journal keeps under `messageId`, so a reload matches it. By
+    /// id alone: a task can start, wait and start again in the same words.
     private func appendLine(_ row: ChatRow, messageId: String) {
-        guard !rows.contains(where: { $0.messageId == messageId }), !repeatsTail(row.role, row.text) else { return }
+        guard !rows.contains(where: { $0.messageId == messageId }) else { return }
         var row = row
         row.messageId = messageId
         rows.append(row)
     }
 
     /// The stream can replay an event the history page already holds.
-    private func repeatsTail(_ role: ChatRow.Role, _ text: String) -> Bool {
-        rows.suffix(8).contains { $0.role == role && $0.text == text }
+    private func repeatsTail(_ role: ChatRow.Role, _ text: String, _ ts: String?) -> Bool {
+        rows.suffix(8).contains { $0.holds(role, text, at: ts) }
     }
 
     static func supervisorLine(_ d: JSONValue) -> String? {
@@ -675,7 +912,7 @@ final class ConversationModel {
             let body = SteerBody(projectId: projectId, sessionId: sessionId, prompt: prompt)
             let reply = try await client.post("/api/steer", body, as: SteerReply.self)
             if reply.steered == true {
-                rows.append(ChatRow(role: .user, text: prompt, sender: "Steered into the running turn"))
+                rows.append(ChatRow(role: .user, text: prompt, sender: "Steered into the running turn", steered: true))
             } else {
                 banner = "No live process to steer, so it was queued instead."
             }

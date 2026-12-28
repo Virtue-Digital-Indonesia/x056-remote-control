@@ -15,8 +15,16 @@ struct ConversationView: View {
     @State private var toEnd = 0
     @State private var showTree = false
     @State private var showAutopilot = false
-    @State private var showTasks = false
+    @State private var tasks: TasksSheet?
     @State private var showTranscript = false
+    /// The screen's height between the bars, without the keyboard.
+    @State private var room: CGFloat = 0
+
+    /// The task list, opened to read or with the cursor in its add field.
+    private struct TasksSheet: Identifiable {
+        let adding: Bool
+        var id: Bool { adding }
+    }
 
     init(projectId: String, sessionId: String?, draftID: UUID? = nil) {
         let model = ConversationModel(projectId: projectId, sessionId: sessionId)
@@ -34,8 +42,9 @@ struct ConversationView: View {
         // threshold is crossed.
         ChatScroll(model: model, following: $following, awayFromEnd: $awayFromEnd, folded: $composerFolded, toEnd: toEnd)
             .safeAreaBar(edge: .bottom) {
-                ComposerArea(model: model, folded: $composerFolded, jumpToLatest: { toEnd += 1 }, openTasks: { showTasks = true }) { showAutopilot = true }
+                ComposerArea(model: model, folded: $composerFolded, room: room, jumpToLatest: { toEnd += 1 }, openTasks: { tasks = TasksSheet(adding: $0) }) { showAutopilot = true }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
             // A conversation gets the whole screen: no tab bar (on iPhone Duo,
             // no tabs or Search in the rail), only its own toolbar.
             .toolbar(.hidden, for: .tabBar)
@@ -49,10 +58,10 @@ struct ConversationView: View {
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu("More", systemImage: "ellipsis") {
-                            if model.isBot || model.showSystemHistory || model.hiddenCount > 0 { SystemHistoryToggle(model: model) }
+                            if model.isBot || model.showsHidden || model.hiddenCount > 0 { SystemHistoryToggle(model: model) }
                             Button(app.autopilot[sid] == nil ? "Autopilot…" : "Autopilot", systemImage: "repeat") { showAutopilot = true }
                             if !model.taskList.unsupported {
-                                Button("Tasks", systemImage: "checklist") { showTasks = true }
+                                Button("Tasks", systemImage: "checklist") { tasks = TasksSheet(adding: false) }
                             }
                             Button("Transcript", systemImage: "terminal") { showTranscript = true }
                             if LiveTurns.shared.isFollowing(sid) {
@@ -77,8 +86,8 @@ struct ConversationView: View {
             .sheet(isPresented: $showAutopilot) {
                 if let sid = model.sessionId { AutopilotSheet(projectId: model.projectId, sessionId: sid, taskList: model.taskList) }
             }
-            .sheet(isPresented: $showTasks) {
-                if let sid = model.sessionId { TaskListSheet(store: model.taskList, sessionId: sid) }
+            .sheet(item: $tasks) { t in
+                if let sid = model.sessionId { TaskListSheet(store: model.taskList, sessionId: sid, adding: t.adding) }
             }
             .fullScreenCover(isPresented: $showTranscript) {
                 if let sid = model.sessionId { TranscriptView(projectId: model.projectId, sessionId: sid, title: model.conversation?.title ?? "Transcript") }
@@ -148,9 +157,15 @@ struct ChatScroll: View {
         ScrollView {
             ChatRows(
                 items: items,
-                earlier: model.sessionId != nil && !model.done && !items.isEmpty ? (model.loadingOlder ? .loading : .available) : .none,
+                // Offered with nothing on screen too: what is above may be yours.
+                earlier: !model.canLoadOlder ? .none : model.loadingOlder ? .loading : .available,
                 working: model.isRunning || model.isBackground ? WorkingInfo(activity: model.activity, background: model.isBackground, model: model.activeModel) : nil,
-                loadEarlier: loadEarlier
+                loadEarlier: loadEarlier,
+                reveal: { run in
+                    // Reading what was hidden, not following the newest.
+                    following = false
+                    withAnimation(.snappy) { model.reveal(run) }
+                }
             )
             .equatable()
             // A readable measure when iPhone Duo is open or on iPad.
@@ -167,7 +182,24 @@ struct ChatScroll: View {
                 ContentUnavailableView("Couldn't load this conversation", systemImage: "exclamationmark.bubble", description: Text(error))
             } else if model.sessionId == nil && model.rows.isEmpty {
                 ContentUnavailableView("New conversation", systemImage: "sparkles", description: Text("Your first message starts a turn in \(model.project?.name ?? "this project")."))
+            } else if model.loaded, items.isEmpty, !model.canLoadOlder, !model.isWorking {
+                ContentUnavailableView("No messages yet", systemImage: "bubble.left.and.bubble.right")
             }
+        }
+        // An inset, not an overlay: it must not cover the first message.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            ZStack {
+                if model.showsHidden, !model.isBot {
+                    Button { withAnimation(.snappy) { model.setShowsHidden(false) } } label: {
+                        Label("Showing hidden messages · Hide", systemImage: "eye.slash")
+                    }
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
+                    .padding(.vertical, 6)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .frame(maxWidth: .infinity)
         }
         // Floats above the composer instead of joining its bar.
         .overlay(alignment: .bottomTrailing) {
@@ -255,7 +287,10 @@ struct ChatScroll: View {
         Task {
             let before = model.rows.count
             await model.loadOlder()
-            if model.rows.count == before { holdPlace = nil }
+            // The page may add no height at all (more hidden rows on the line
+            // that already stands for them): do not hold the place for it.
+            if model.rows.count != before { try? await Task.sleep(for: .milliseconds(300)) }
+            holdPlace = nil
         }
     }
 }
@@ -275,6 +310,7 @@ struct ChatRows: View, Equatable {
     let earlier: Earlier
     let working: WorkingInfo?
     let loadEarlier: () -> Void
+    let reveal: (HiddenRun) -> Void
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.items == b.items && a.earlier == b.earlier && a.working == b.working
@@ -298,6 +334,7 @@ struct ChatRows: View, Equatable {
                 switch item {
                 case .row(let r): MessageRow(row: r).equatable().opacity(r.ownerHidden ? 0.55 : 1)
                 case .steps(let rs): StepsRow(rows: rs).opacity(rs.allSatisfy(\.ownerHidden) ? 0.55 : 1)
+                case .hidden(let run): HiddenRunRow(run: run) { reveal(run) }
                 }
             }
             if let working {
@@ -308,6 +345,30 @@ struct ChatRows: View, Equatable {
 }
 
 // MARK: rows
+
+/// Where messages between agents were left out: how many and from whom. A tap
+/// opens them in place, dimmed.
+struct HiddenRunRow: View {
+    let run: HiddenRun
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.down").imageScale(.small)
+                Text(run.label).lineLimit(1).truncationMode(.middle)
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Show \(run.label)")
+        .accessibilityIdentifier("hidden-run")
+    }
+}
 
 /// Opens the conversation's transcript ("what actually happened"). Equal by
 /// conversation, so the rows that read it are not redrawn on every update.
@@ -328,6 +389,9 @@ struct MessageRow: View, Equatable {
 
     nonisolated static func == (a: Self, b: Self) -> Bool { a.row == b.row }
 
+    /// Senders whose text the panel folds to one line.
+    private static let gatewayKinds: Set<String> = ["autopilot", "recap", "limit_resume", "task_check", "delegate", "bot_event", "bot_brief"]
+
     var body: some View {
         switch row.role {
         case .user:
@@ -344,7 +408,8 @@ struct MessageRow: View, Equatable {
                             .frame(maxWidth: 220, maxHeight: 220)
                             .clipShape(.rect(cornerRadius: 14, style: .continuous))
                     }
-                    ExpandableText(text: row.text, limit: 14)
+                    // What the gateway asks for is a page of instructions.
+                    ExpandableText(text: row.text, limit: Self.gatewayKinds.contains(row.senderKind ?? "") ? 2 : 14)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 20, style: .continuous))
@@ -386,13 +451,17 @@ struct MessageRow: View, Equatable {
         case .card:
             if let card = row.card { CardRow(card: card) }
         case .notice, .action:
-            Text(row.text)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(.quaternary.opacity(0.5), in: .capsule)
-                .frame(maxWidth: .infinity)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if row.messageId?.hasPrefix("task:") == true { Image(systemName: "checklist") }
+                Text(row.text)
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            // Not a capsule: a long line wraps, and its ends would be cut round.
+            .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12, style: .continuous))
+            .frame(maxWidth: .infinity)
         }
     }
 }
@@ -551,175 +620,6 @@ struct WorkingLine: View {
                 .lineLimit(1)
         }
         .padding(.leading, 2)
-    }
-}
-
-// MARK: question
-
-struct QuestionCard: View {
-    let question: PendingQuestion
-    let model: ConversationModel
-    /// Folded while a message is being typed below it.
-    var folded = false
-    /// Answers by item id, so an agent's edit or a partly answered batch
-    /// keeps each one on its own question.
-    @State private var picked: [String: String] = [:]
-    /// A written answer wins over a picked option, as on the panel.
-    @State private var written: [String: String] = [:]
-    /// From a tap on send until the gateway took the answer.
-    @State private var sending = false
-    @State private var formHeight: CGFloat = 0
-    /// Folded to its header, to read the conversation behind it.
-    @State private var collapsed = false
-
-    var body: some View {
-        let parts = question.parts
-        let collapsed = collapsed || folded
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "questionmark.bubble.fill")
-                    .foregroundStyle(.orange)
-                Text(parts.count == 1 ? parts[0].question : "\(parts.count) questions")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(collapsed ? 1 : nil)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-                Button(collapsed ? "Show questions" : "Hide questions", systemImage: collapsed ? "chevron.up" : "chevron.down") {
-                    // Folded for typing: put the keyboard away to answer here.
-                    if folded { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
-                    withAnimation(.snappy) { self.collapsed = folded ? false : !self.collapsed }
-                }
-                .labelStyle(.iconOnly)
-                .foregroundStyle(.secondary)
-                Button("Dismiss", systemImage: "xmark") { Task { await model.dismissQuestion() } }
-                    .labelStyle(.iconOnly)
-                    .foregroundStyle(.secondary)
-            }
-            if collapsed {
-                EmptyView()
-            } else if parts.count == 1 {
-                // Its own answer box: the server closes a card on an answer
-                // tagged with it, not on an ordinary message it cannot match.
-                let p = parts[0]
-                let opts = p.options ?? []
-                if !opts.isEmpty {
-                    options(opts) { choice in reply(choice) }
-                }
-                HStack(alignment: .bottom, spacing: 8) {
-                    answerField(p, placeholder: opts.isEmpty ? "Your answer" : "Or write your own answer")
-                    Button("Send answer", systemImage: "arrow.up") {
-                        if let a = answer(p) { reply(a) }
-                    }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glassProminent)
-                    .disabled(!hasWritten(p))
-                }
-                .disabled(sending)
-            } else {
-                // A long batch scrolls inside the card, so the message box
-                // and the conversation stay on screen.
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        ForEach(Array(parts.enumerated()), id: \.element.key) { i, p in part(i, p) }
-                    }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = $0 }
-                }
-                .frame(height: min(max(formHeight, 1), 240))
-                .scrollBounceBehavior(.basedOnSize)
-                .scrollIndicatorsFlash(onAppear: true)
-                .disabled(sending)
-                Button("Send answers") {
-                    reply(parts.enumerated().map { i, p in "\(i + 1). \(p.question)\nAnswer: \(answer(p) ?? "")" }.joined(separator: "\n\n"))
-                }
-                .buttonStyle(.glassProminent)
-                .disabled(sending || parts.contains { answer($0) == nil })
-            }
-        }
-        .padding(14)
-        .glassEffect(.regular.tint(.orange.opacity(0.12)), in: .rect(cornerRadius: 22, style: .continuous))
-        .animation(.snappy, value: folded)
-        .onChange(of: question) { old, new in keepAnswers(from: old, to: new) }
-    }
-
-    private func part(_ i: Int, _ q: QuestionPart) -> some View {
-        let opts = q.options ?? []
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("\(i + 1). \(q.question)")
-                .font(.footnote)
-                .fixedSize(horizontal: false, vertical: true)
-            if !opts.isEmpty {
-                options(opts, selected: hasWritten(q) ? nil : picked[q.key]) { choice in
-                    picked[q.key] = choice
-                    written[q.key] = ""
-                }
-            }
-            answerField(q, placeholder: opts.isEmpty ? "Your answer" : "Or write your own answer")
-        }
-    }
-
-    private func answerField(_ q: QuestionPart, placeholder: String) -> some View {
-        TextField(placeholder, text: Binding(
-            get: { written[q.key] ?? "" },
-            set: { written[q.key] = $0 }
-        ), axis: .vertical)
-        .lineLimit(1...4)
-        .font(.footnote)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 12, style: .continuous))
-        .accessibilityLabel("Your answer: \(q.question)")
-    }
-
-    /// The card's answer, tagged with its `at` so the server closes it. What
-    /// was typed stays if the send fails.
-    private func reply(_ text: String) {
-        sending = true
-        Task {
-            await model.send(text, files: [], answering: question.at)
-            sending = false
-            if model.sendError == nil {
-                written = [:]
-                picked = [:]
-            }
-        }
-    }
-
-    /// The batch changed under the card: an agent edited it, or part of it
-    /// was answered. Answers stay with the questions still open; a new
-    /// batch starts empty, and a pick the edit removed is dropped.
-    private func keepAnswers(from old: PendingQuestion, to new: PendingQuestion) {
-        (written, picked) = Self.carried(written, picked, from: old, to: new)
-    }
-
-    static func carried(_ written: [String: String], _ picked: [String: String],
-                        from old: PendingQuestion, to new: PendingQuestion) -> ([String: String], [String: String]) {
-        guard old.at == new.at else { return ([:], [:]) }
-        let open = Dictionary(new.parts.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
-        return (written.filter { open[$0.key] != nil },
-                picked.filter { k, v in open[k]?.options?.contains(v) == true })
-    }
-
-    private func hasWritten(_ q: QuestionPart) -> Bool {
-        !(written[q.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private func answer(_ q: QuestionPart) -> String? {
-        hasWritten(q) ? written[q.key]!.trimmingCharacters(in: .whitespacesAndNewlines) : picked[q.key]
-    }
-
-    /// Options wrap onto as many lines as they need; a long one wraps its text.
-    private func options(_ opts: [String], selected: String? = nil, pick: @escaping (String) -> Void) -> some View {
-        FlowRow(spacing: 8) {
-            ForEach(opts, id: \.self) { o in
-                let label = Text(o).multilineTextAlignment(.leading)
-                if selected == o {
-                    Button { pick(o) } label: { label }.buttonStyle(.glassProminent)
-                } else {
-                    Button { pick(o) } label: { label }.buttonStyle(.glass)
-                }
-            }
-        }
-        .disabled(sending)
     }
 }
 

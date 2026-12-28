@@ -188,6 +188,8 @@ struct HomeItem: Identifiable {
     let draft: Bool
     let dismissed: Bool
     let meta: ConversationMeta?
+    /// Its card asks nothing: something has to be done.
+    var flagged = false
 
     var id: String { AppModel.key(project.id, conversation.sessionId) }
     /// Epoch ms of the last message; 0 when unknown.
@@ -209,7 +211,8 @@ struct HomeItem: Identifiable {
                     urgent: app.unread[k] == .question || app.unread[k] == .failed,
                     draft: app.hasDraft(p.id, c.sessionId),
                     dismissed: app.recentDismissed.contains(k),
-                    meta: meta))
+                    meta: meta,
+                    flagged: app.questions[c.sessionId]?.asks.isEmpty == true))
             }
         }
         // Newest message first; conversations with none keep their order.
@@ -312,7 +315,7 @@ struct HomeRow: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Text(item.status.label)
+                Text(item.flagged ? "Needs you" : item.status.label)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(item.status.color)
             }

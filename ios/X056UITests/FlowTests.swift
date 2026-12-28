@@ -732,9 +732,12 @@ final class FlowTests: XCTestCase {
 
     private func conversationRef(_ title: String) throws -> [String: Any] {
         let projects = try XCTUnwrap(api("GET", "/api/projects")?["projects"] as? [[String: Any]])
-        let site = try XCTUnwrap(projects.first { ($0["name"] as? String) == "Website refresh" })
-        let conv = try XCTUnwrap((site["conversations"] as? [[String: Any]])?.first { ($0["title"] as? String) == title })
-        return ["projectId": site["id"]!, "sessionId": conv["sessionId"]!]
+        for p in projects {
+            if let conv = (p["conversations"] as? [[String: Any]])?.first(where: { ($0["title"] as? String) == title }) {
+                return ["projectId": p["id"]!, "sessionId": conv["sessionId"]!]
+            }
+        }
+        throw XCTSkip("the fixture has no \"\(title)\" (is X056_TEST_AGENT_RUN=1 set?)")
     }
 
     /// Read state is shared through the gateway: what the web marks shows on
@@ -849,23 +852,195 @@ final class FlowTests: XCTestCase {
         for q in apiList("/api/questions") where q["sessionId"] as? String == sid {
             _ = api("POST", "/api/questions/dismiss", ["projectId": pid, "sessionId": sid, "at": q["at"]!])
         }
-        let asked = api("POST", "/api/bot/message", ["from": sid, "text": "Approve the footer copy?", "needsYou": true, "options": ["Approve", "Hold"]])
+        // Long enough to need scrolling: the card must not push its own
+        // answer row or the message box off the Bot's screen.
+        let question = String(repeating: "The footer copy names the old company and links to a page that is gone. ", count: 5) + "Approve the footer copy?"
+        let asked = api("POST", "/api/bot/message", ["from": sid, "text": question, "needsYou": true, "options": ["Approve", "Hold", "Send it back to the copywriter with the notes from the last review, and hold the release until the new version is in"]])
         XCTAssertEqual(asked?["needsYou"] as? Bool, true, "the fixture's Bot opened a card")
 
         let app = signInToFixture()
         openBot(app)
-        let field = app.textFields["Your answer: Approve the footer copy?"]
+        let field = app.textFields.matching(NSPredicate(format: "label BEGINSWITH %@", "Your answer: The footer copy")).firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 15), "the card is on the Bot screen")
         XCTAssertTrue(app.buttons["Hold"].exists)
+        XCTAssertTrue(field.isHittable, "the answer box stays on screen")
+        XCTAssertTrue(app.buttons["Dismiss"].firstMatch.isHittable, "and so does the card's header")
         XCTAssertFalse(app.buttons["What needs me?"].exists, "the suggestions wait behind the card")
         sleep(1)
         snapshot(app, "46-bot-question-card")
+        app.buttons["Show the rest of the card"].tap()
+        sleep(1)
         app.buttons["Approve"].firstMatch.tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 15), "the answer closes the card")
         XCTAssertFalse(apiList("/api/questions").contains { $0["sessionId"] as? String == sid && ($0["question"] as? String)?.contains("footer copy") == true }, "the gateway closed the card")
 
         _ = api("POST", "/api/bot", ["enabled": false])
         _ = api("POST", "/api/conversations/read", ["projectId": pid, "sessionId": sid])
+    }
+
+    // MARK: agent traffic, long cards, tasks
+
+    /// Straight into one conversation of the fixture, signed in.
+    private func openFixture(_ title: String, _ extraArguments: [String] = []) throws -> (app: XCUIApplication, ref: [String: Any]) {
+        let ref = try conversationRef(title)
+        let app = XCUIApplication()
+        app.launchArguments = ["-X056ResetState", "-X056Fixture", server, token,
+                               "-X056Open", ref["projectId"] as! String, ref["sessionId"] as! String] + extraArguments
+        app.launch()
+        XCTAssertTrue(app.textViews["composer"].waitForExistence(timeout: 15))
+        return (app, ref)
+    }
+
+    private func closeCards(_ ref: [String: Any]) {
+        for q in apiList("/api/questions") where q["sessionId"] as? String == ref["sessionId"] as? String {
+            _ = api("POST", "/api/questions/dismiss", ["projectId": ref["projectId"]!, "sessionId": ref["sessionId"]!, "at": q["at"]!])
+        }
+    }
+
+    private func ask(_ ref: [String: Any], _ questions: [[String: Any]]) -> [String: Any]? {
+        api("POST", "/api/questions/ask", ["from": ref["sessionId"]!, "projectId": ref["projectId"]!, "sessionId": ref["sessionId"]!, "questions": questions])
+    }
+
+    /// The newest 300 rows are another chat's: the app read one page, hid all
+    /// of it and stayed empty. (Fixture: X056_TEST_AGENT_RUN=1.)
+    func testAgentTurnsNeverLeaveAnEmptyScreen() throws {
+        let (app, _) = try openFixture("Watch the nightly checks")
+        let mine = app.staticTexts["Watch the nightly checks for me."]
+        XCTAssertTrue(mine.waitForExistence(timeout: 15), "it reads back to the owner's own messages")
+        XCTAssertTrue(app.staticTexts["Watching. I will tell you when one fails."].isHittable)
+        let run = app.buttons["hidden-run"]
+        XCTAssertEqual(run.firstMatch.label, "Show 300 hidden messages from Nightly runner")
+        XCTAssertFalse(app.staticTexts["Noted, check 150."].exists)
+        snapshot(app, "50-hidden-run")
+
+        run.firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Noted, check 150."].waitForExistence(timeout: 5))
+        XCTAssertEqual(run.firstMatch.label, "Show 240 hidden messages from Nightly runner", "the newest 60 at a time")
+        sleep(1)
+        snapshot(app, "51-hidden-run-open")
+        app.buttons["Showing hidden messages · Hide"].tap()
+        XCTAssertTrue(app.staticTexts["Noted, check 150."].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(mine.isHittable)
+    }
+
+    private let longQuestion = "We can migrate the invoice table in place, which locks writes for about forty minutes on production, or copy it to a new table and switch over, which needs double the disk for a day and a second deploy tomorrow. The copy also has to be checked against the old table before the switch, and somebody has to be around for that. Finance closes the month on Friday, so whatever we choose has to be finished by Thursday evening, including the check. Which one should I do tonight?"
+    private let longOptions = [
+        "Migrate in place during the 02:00 maintenance window and accept that invoice creation is unavailable for roughly forty minutes while it runs",
+        "Copy to a new table and switch over: no downtime, but it needs 180 GB of free disk for a day and a second deploy tomorrow morning",
+        "Wait until next week",
+    ]
+
+    /// However long a question and its options are, its header, its answer
+    /// box and the message box stay on screen, with the keyboard up too.
+    func testLongQuestionStaysOnScreen() throws {
+        closeCards(try conversationRef("Update the component library"))
+        let (app, ref) = try openFixture("Update the component library")
+        XCTAssertNotNil(ask(ref, [["question": longQuestion, "options": longOptions]])?["at"])
+        let send = app.buttons["Send answer"], dismiss = app.buttons["Dismiss"], composer = app.textViews["composer"]
+        XCTAssertTrue(send.waitForExistence(timeout: 10))
+        sleep(1)
+        snapshot(app, "52-long-question")
+        let bar = app.navigationBars.firstMatch
+        func fits(_ when: String) {
+            XCTAssertTrue(dismiss.isHittable && send.isHittable, when)
+            XCTAssertGreaterThan(dismiss.frame.minY, bar.frame.maxY - 4, "below the title: \(when)")
+            XCTAssertLessThan(send.frame.maxY, composer.frame.minY, "above the message box: \(when)")
+            XCTAssertTrue(composer.isHittable, when)
+        }
+        fits("as it opens")
+        XCTAssertGreaterThan(dismiss.frame.minY, 200, "some of the conversation still shows")
+
+        let field = app.textFields.matching(NSPredicate(format: "label BEGINSWITH %@", "Your answer")).firstMatch
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        field.typeText("Copy it, but on Wednesday")
+        sleep(1)
+        snapshot(app, "53-long-question-typing")
+        fits("while answering")
+
+        // Typing in the message box folds it to one line.
+        composer.tap()
+        XCTAssertTrue(send.waitForNonExistence(timeout: 5))
+        snapshot(app, "54-long-question-folded")
+        app.buttons["Show questions"].tap()
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+
+        // The options under the fold: More brings them up, and one answers.
+        let more = app.buttons["Show the rest of the card"]
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        more.tap()
+        XCTAssertTrue(more.waitForNonExistence(timeout: 5))
+        snapshot(app, "55-long-question-end")
+        app.buttons["Wait until next week"].tap()
+        XCTAssertTrue(send.waitForNonExistence(timeout: 15), "the option answers the card")
+    }
+
+    /// Something to do (`flag_needs_me`) beside a batch: Done closes only it.
+    func testNeedsYouFlagBesideQuestions() throws {
+        let ref = try conversationRef("Compare deployment options")
+        closeCards(ref)
+        _ = api("POST", "/api/questions/flag", ["from": ref["sessionId"]!, "projectId": ref["projectId"]!, "sessionId": ref["sessionId"]!,
+                                               "reason": "Sign in to the payments dashboard and create a key", "action": "sign_in", "link": "https://example.com/keys"])
+        _ = ask(ref, [["question": longQuestion, "options": longOptions], ["question": "Who reviews it?", "options": ["Me", "Rina"]]])
+        let (app, _) = try openFixture("Compare deployment options", ["-X056Appearance", "dark"])
+        let done = app.buttons["Done: Sign in to the payments dashboard and create a key"]
+        XCTAssertTrue(done.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Needs you · 2 questions"].exists)
+        sleep(1)
+        snapshot(app, "56-needs-you-dark")
+        done.tap()
+        XCTAssertTrue(app.staticTexts["2 questions"].waitForExistence(timeout: 10))
+        XCTAssertFalse(done.exists)
+        let left = apiList("/api/questions").first { $0["sessionId"] as? String == ref["sessionId"] as? String }
+        XCTAssertEqual((left?["questions"] as? [[String: Any]])?.count, 2, "the gateway closed the flag alone")
+        closeCards(ref)
+        XCTAssertTrue(app.staticTexts["2 questions"].waitForNonExistence(timeout: 10))
+    }
+
+    /// The task list: added from the message box's menu, its strip, a task
+    /// that waits on the owner unblocked, and the agent's own line in the chat.
+    func testTaskList() throws {
+        let ref = try conversationRef("Review accessibility findings")
+        let pid = ref["projectId"]!, sid = ref["sessionId"]!
+        closeCards(ref)
+        let list = { self.api("GET", "/api/tasks?projectId=\(pid)&sessionId=\(sid)")?["tasks"] as? [[String: Any]] ?? [] }
+        for t in list() { _ = api("POST", "/api/tasks/remove", ["projectId": pid, "sessionId": sid, "id": t["id"]!]) }
+        let (app, _) = try openFixture("Review accessibility findings")
+        let strip = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Tasks: ")).firstMatch
+        XCTAssertFalse(strip.exists, "no strip without tasks")
+
+        app.buttons["Attach"].firstMatch.tap()
+        app.buttons["Add a task"].firstMatch.tap()
+        let field = app.textFields["Add a task"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "ready to type")
+        field.typeText("Write the release note\n")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Write the release note, open")).firstMatch.waitForExistence(timeout: 10))
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(strip.waitForExistence(timeout: 5))
+        XCTAssertEqual(strip.label, "Tasks: 1 open, 0 done")
+
+        // The agent takes over: another task, blocked on the owner.
+        let added = try XCTUnwrap(api("POST", "/api/tasks/add", ["projectId": pid, "sessionId": sid, "title": "Switch the payment key"])?["task"] as? [String: Any])
+        _ = api("POST", "/api/tasks/update", ["projectId": pid, "sessionId": sid, "id": added["id"]!, "revision": added["revision"]!, "status": "blocked", "needsOwner": true,
+                                             "blockedReason": "The old key expired yesterday and only you can sign in to the dashboard to make a new one for this merchant"])
+        XCTAssertTrue(app.staticTexts["Task blocked: Switch the payment key · needs you"].waitForExistence(timeout: 10), "the line shows live")
+        closeCards(ref) // blocking on the owner also raised a flag
+        let blocked = NSPredicate(format: "label == %@", "Tasks: 1 open, 0 done, 1 blocked")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: blocked, object: strip)], timeout: 10), .completed)
+        strip.tap()
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Switch the payment key, blocked, needs you")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("waiting on you since"))
+        sleep(1)
+        snapshot(app, "57-task-list")
+        row.press(forDuration: 1.2)
+        tapMenu(app, "Unblock")
+        for _ in 0..<20 where list().first(where: { $0["id"] as? String == added["id"] as? String })?["status"] as? String != "open" { usleep(250_000) }
+        XCTAssertEqual(list().first { $0["id"] as? String == added["id"] as? String }?["status"] as? String, "open")
+        app.buttons["Done"].firstMatch.tap()
+        for t in list() { _ = api("POST", "/api/tasks/remove", ["projectId": pid, "sessionId": sid, "id": t["id"]!]) }
+        XCTAssertTrue(strip.waitForNonExistence(timeout: 10), "the strip goes with the last task")
     }
 
     /// One JSON call to the fixture gateway, synchronously.

@@ -37,6 +37,23 @@ const titles=['Build the new homepage','Review accessibility findings','Update t
 let first='';
 for(const title of titles){const sid=randomUUID();if(!first)first=sid;projects.addConversation(p.id,sid,title,'claude'); const transcriptDir=join(specs[0].configDir,'projects','fixture');mkdirSync(transcriptDir,{recursive:true});writeFileSync(join(transcriptDir,sid+'.jsonl'),Array.from({length:rich?120:24},(_,i,n=rich?120:24)=>JSON.stringify({type:i%2?'assistant':'user',uuid:randomUUID(),timestamp:new Date(Date.now()-(n-i)*60000).toISOString(),message:{role:i%2?'assistant':'user',...(i%2?{model:'claude-sonnet-5',usage:{input_tokens:1000,output_tokens:300,cache_read_input_tokens:4000}}:{}),content:[{type:'text',text:(i%2?'The layout is ready to review.\n\nWe have simplified the navigation and improved the reading area. The next step is checking this conversation on desktop and mobile.':'Please improve the layout and keep the existing chat controls working.')+(rich?' (#'+i+')':'')}]}})).join('\n')+'\n');}
 projects.addConversation(p2.id,randomUUID(),'Compare deployment options','claude');
+// X056_TEST_AGENT_RUN=1 (the iOS UI tests): a conversation whose newest 300 rows
+// are another chat's turns, none of them the owner's, under two of the owner's.
+if (process.env.X056_TEST_AGENT_RUN === '1') {
+  const sid = randomUUID(), turns = 150;
+  projects.addConversation(p2.id, sid, 'Watch the nightly checks', 'claude');
+  const at = (n: number) => new Date(Date.now() - n * 30_000).toISOString();
+  const row = (role: 'user' | 'assistant', text: string, ago: number) => JSON.stringify({ type: role, uuid: randomUUID(), timestamp: at(ago), message: { role, ...(role === 'assistant' ? { model: 'claude-sonnet-5' } : {}), content: [{ type: 'text', text }] } });
+  const rows = [
+    row('user', 'Watch the nightly checks for me.', 2 * turns + 4), row('assistant', 'Watching. I will tell you when one fails.', 2 * turns + 3),
+    ...Array.from({ length: turns }, (_, i) => [
+      row('user', `Check ${i + 1} passed.\n\n[x056 message sender v1] ` + JSON.stringify({ kind: 'conversation', messageId: 'check-' + (i + 1), sessionId: 'nightly', projectName: 'obscura', conversationTitle: 'Nightly runner' }), 2 * (turns - i) + 1),
+      row('assistant', `Noted, check ${i + 1}.`, 2 * (turns - i)),
+    ]).flat(),
+  ];
+  const dir = join(specs[0].configDir, 'projects', 'fixture'); mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, sid + '.jsonl'), rows.join('\n') + '\n');
+}
 if (process.env.X056_TEST_SESSION_TIMER === '1') {
   projects.addConversation(p2.id, randomUUID(), 'Codex planned follow-up', 'codex');
   // Legacy Claude conversation under a project whose default is now Codex.
@@ -85,11 +102,12 @@ if(many){const sid=projects.get(p.id)!.conversations!.find(c=>c.title==='Review 
 writeFileSync(join(state,'questions.json'),JSON.stringify(pending));
 const metrics=new AccountAnalytics(state);const a=metrics.begin('primary','claude','test-model');a.observe({type:'assistant',message:{id:'1',model:'test-model',usage:{input_tokens:3000,output_tokens:700,cache_read_input_tokens:5000}}});a.finish('completed');
 // X056_TEST_RICH_REPLY=1 (the iOS UI tests): the fake CLI runs three tool
-// calls, four seconds apart (long enough to see a turn mid-way), then answers with a Markdown table and asks two questions whose
+// calls, four seconds apart (long enough to see a turn mid-way; X056_TEST_STEP_MS
+// makes it longer), then answers with a Markdown table and asks two questions whose
 // options are long enough to wrap on a phone.
 const table=rich?'\n\n| Item | Blocker | What I need from you |\n|---|---|---|\n| **Public specimen lookup** | Registry verification and activation remain pending. | Permission for scoped registry reads. |\n| Formats | Four families unsupported | Verified templates |':'';
 const richAsk='\n<<<ASK\nquestion: May I lift that hold for six synthetic OCR tests and bounded read-only catalogue checks?\noptions: Approve this limited scope | Keep the hold until the source owner confirms\nquestion: Are labelled simulation summaries acceptable for the four unsupported document families?\noptions: Accept summaries for the demo | Require verified templates before the demo\n>>>';
-const steps=rich?([['Read',{file_path:'src/home.tsx'}],['Edit',{file_path:'src/home.tsx'}],['Bash',{command:'npm test'}]] as const).flatMap(([name,input],i)=>[{event:{type:'assistant',message:{content:[{type:'tool_use',id:'step-'+i,name,input}]}}},{delayMs:4000},{event:{type:'user',message:{content:[{type:'tool_result',tool_use_id:'step-'+i,content:'ok'}]}}}]):[];
+const steps=rich?([['Read',{file_path:'src/home.tsx'}],['Edit',{file_path:'src/home.tsx'}],['Bash',{command:'npm test'}]] as const).flatMap(([name,input],i)=>[{event:{type:'assistant',message:{content:[{type:'tool_use',id:'step-'+i,name,input}]}}},{delayMs:Number(process.env.X056_TEST_STEP_MS)||4000},{event:{type:'user',message:{content:[{type:'tool_result',tool_use_id:'step-'+i,content:'ok'}]}}}]):[];
 const fake=resolve('test/bin/fake-claude');const scenario=join(dir,'scenario.jsonl');writeFileSync(scenario,[{event:{type:'system',subtype:'init'}},{delayMs:many?10000:1200},...steps,{event:{type:'assistant',message:{content:[{type:'text',text:'Fixture response received.'+table}],usage:{input_tokens:10,output_tokens:8}}}},{event:{type:'result',subtype:'success',is_error:false,result:'Fixture response received.'+table+(rich?richAsk:'')+(process.env.X056_TEST_ASK_BATCH?'\n<<<ASK\nquestion: Which colour should the header use?\noptions: Red | Blue\nquestion: Which size should the logo be?\noptions: Small | Large\n>>>':'')}},{exit:0}].map(x=>JSON.stringify(x)).join('\n'));process.env.X056_FAKE_SCENARIO=scenario;process.env.X056_FAKE_SCENARIO_RESUME=scenario;
 if(process.env.X056_TEST_SPACE_DISABLE==='1'){
   const seed=new SessionManager({stateDir:state,workspaceRoot:dir,chatEnabled:true,projectSpacesEnabled:true});seed.setProjectAutomationPauser(()=>{});

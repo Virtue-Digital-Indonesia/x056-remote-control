@@ -68,7 +68,7 @@ struct TaskStrip: View {
                 HStack(spacing: 6) {
                     Image(systemName: "checklist").foregroundStyle(Palette.clay)
                     Text("Tasks").fontWeight(.semibold)
-                    Text("\(store.nOpen) open").foregroundStyle(.secondary)
+                    Text("\(store.nOpen + store.nInProgress) open").foregroundStyle(.secondary)
                     Text("·").foregroundStyle(.secondary)
                     Text("\(store.nDone) done").foregroundStyle(.secondary)
                     if store.nBlocked > 0 {
@@ -102,7 +102,7 @@ struct TaskStrip: View {
     }
 
     static func summary(_ s: TaskListStore) -> String {
-        var t = "Tasks: \(s.nOpen) open, \(s.nDone) done"
+        var t = "Tasks: \(s.nOpen + s.nInProgress) open, \(s.nDone) done"
         if s.nBlocked > 0 { t += ", \(s.nBlocked) blocked" }
         if let now = s.nowTitle { t += ". Now: \(now)" }
         return t
@@ -113,6 +113,8 @@ struct TaskStrip: View {
 struct TaskListSheet: View {
     let store: TaskListStore
     let sessionId: String
+    /// Opened to add one: the cursor starts in the field.
+    var adding = false
     @Environment(\.dismiss) private var dismiss
 
     @State private var newTitle = ""
@@ -133,10 +135,10 @@ struct TaskListSheet: View {
             .padding(.top, 14)
             .padding(.bottom, 6)
             List {
-                Section {
+                if !store.visible.isEmpty { Section {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
-                            Text("\(store.nOpen) open")
+                            Text("\(store.nOpen + store.nInProgress) open")
                             Text("·")
                             Text("\(store.nDone) done")
                             if store.nBlocked > 0 {
@@ -151,8 +153,12 @@ struct TaskListSheet: View {
                     .listRowSeparator(.hidden)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(TaskStrip.summary(store))
-                }
+                } }
                 ForEach(store.inProgress + store.blocked + store.open) { t in row(t) }
+                if store.loaded, store.visible.isEmpty {
+                    ContentUnavailableView("No tasks yet", systemImage: "checklist", description: Text("The agent keeps its steps here. You can add some too."))
+                        .listRowSeparator(.hidden)
+                }
                 if !store.done.isEmpty {
                     Section {
                         if showDone { ForEach(store.done) { t in row(t) } }
@@ -187,6 +193,8 @@ struct TaskListSheet: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .task { await store.refresh(sessionId: sessionId) }
+        .onAppear { if adding { addFocused = true } }
+        .onDisappear { store.error = nil }
         .alert("Edit task", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
             TextField("Title", text: $editText)
             Button("Save") {
@@ -204,8 +212,10 @@ struct TaskListSheet: View {
 
     private var addBar: some View {
         HStack(spacing: 8) {
-            TextField("Add a task for this conversation", text: $newTitle)
-                .textFieldStyle(.roundedBorder)
+            TextField("Add a task", text: $newTitle)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Color(.tertiarySystemFill), in: .capsule)
                 .submitLabel(.done)
                 .focused($addFocused)
                 .onSubmit(add)
@@ -215,7 +225,6 @@ struct TaskListSheet: View {
         }
         .padding(.horizontal)
         .padding(.vertical, 10)
-        .background(.bar)
     }
 
     private func add() {
@@ -251,6 +260,11 @@ struct TaskListSheet: View {
                         Task { await store.reopen(sessionId: sessionId, t) }
                     }
                 } else {
+                    if t.isBlocked {
+                        Button("Unblock", systemImage: "lock.open") {
+                            Task { await store.reopen(sessionId: sessionId, t) }
+                        }
+                    }
                     Button("Mark done", systemImage: "checkmark.circle") {
                         Task { await store.markDone(sessionId: sessionId, t) }
                     }
@@ -280,18 +294,20 @@ struct TaskRowView: View {
                 if !meta.isEmpty {
                     Text(meta).font(.caption).foregroundStyle(.secondary)
                 }
-                if task.isBlocked, task.needsOwner == true {
-                    HStack(spacing: 4) {
-                        Text("Needs you").fontWeight(.semibold)
-                        if let r = task.blockedReason, !r.isEmpty { Text("· " + r).lineLimit(2) }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(Palette.warn)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Palette.warn.opacity(0.14), in: .capsule)
+                if task.waitsOnOwner {
+                    let reason = task.blockedReason ?? ""
+                    // Whole, however long: it says what to do.
+                    Text("\(Text("Needs you").bold())\(reason.isEmpty ? "" : " · " + reason)")
+                        .font(.caption)
+                        .foregroundStyle(Palette.warn)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(Palette.warn.opacity(0.14), in: .rect(cornerRadius: 8, style: .continuous))
                 } else if task.isBlocked, let r = task.blockedReason, !r.isEmpty {
                     Text(r).font(.caption).foregroundStyle(Palette.warn)
+                }
+                if task.isDone, let e = task.evidence, !e.isEmpty {
+                    Text(e).font(.caption).foregroundStyle(.secondary).lineLimit(3)
                 }
             }
             Spacer(minLength: 0)
@@ -303,7 +319,7 @@ struct TaskRowView: View {
 
     private var label: String {
         var t = task.displayTitle + ", " + Self.words(task.state)
-        if task.isBlocked, task.needsOwner == true { t += ", needs you" }
+        if task.waitsOnOwner { t += ", needs you" }
         if let r = task.blockedReason, task.isBlocked, !r.isEmpty { t += ": " + r }
         let meta = task.metaLine
         if !meta.isEmpty { t += ". " + meta }

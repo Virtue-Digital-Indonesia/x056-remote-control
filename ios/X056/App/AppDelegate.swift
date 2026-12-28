@@ -21,6 +21,10 @@ enum Push {
 
     @MainActor
     static func requestAndRegister() async {
+        #if DEBUG
+        // Screenshots of the fixture: the system's alert would cover them.
+        if ProcessInfo.processInfo.arguments.contains("-X056Fixture") { return }
+        #endif
         let center = UNUserNotificationCenter.current()
         let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         guard granted else { return }

@@ -7,8 +7,9 @@ private func feed(_ parser: inout SSEParser, _ text: String) -> [ServerEvent] {
     text.utf8.compactMap { parser.feed($0) }
 }
 
-private func event(_ kind: String, _ data: String, seq: Int = 1) -> GatewayEvent {
-    let json = #"{"seq":\#(seq),"ts":"2026-10-01T00:00:00Z","kind":"\#(kind)","data":\#(data)}"#
+private func event(_ kind: String, _ data: String, seq: Int = 1, minute: Int = 0) -> GatewayEvent {
+    let ts = String(format: "2026-10-01T%02d:%02d:00.000Z", minute / 60, minute % 60)
+    let json = #"{"seq":\#(seq),"ts":"\#(ts)","kind":"\#(kind)","data":\#(data)}"#
     return try! JSONDecoder().decode(GatewayEvent.self, from: Data(json.utf8))
 }
 
@@ -561,5 +562,237 @@ private func event(_ kind: String, _ data: String, seq: Int = 1) -> GatewayEvent
         #expect(r.tasks?[1].isBlocked == true)
         #expect(r.counts?.inProgress == 0)
         #expect(r.counts?.done == 4)
+    }
+}
+
+/// The shared visibility tables the server and the panel are held to
+/// (test/fixtures/*.json), run over the rows this app builds.
+@MainActor @Suite struct VisibilityTableTests {
+    private struct Table: Decodable { let cases: [Case] }
+    private struct Case: Decodable {
+        struct Initial: Decodable { let kind: String }
+        let name: String
+        let rows: [JSONValue]
+        let expected: [String]
+        let initialTurn: Initial?
+    }
+
+    private func table(_ name: String) throws -> [Case] {
+        let root = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return try JSONDecoder().decode(Table.self, from: Data(contentsOf: root.appending(path: "test/fixtures/\(name).json"))).cases
+    }
+
+    private func json(_ value: JSONValue) throws -> [String: Any] {
+        let text = String(decoding: try JSONEncoder().encode(value), as: UTF8.self).replacingOccurrences(of: "$SELF", with: "s")
+        return try JSONSerialization.jsonObject(with: Data(text.utf8)) as! [String: Any]
+    }
+
+    private func entry(_ o: [String: Any]) throws -> HistoryEntry {
+        try JSONDecoder().decode(HistoryEntry.self, from: JSONSerialization.data(withJSONObject: o))
+    }
+
+    @Test func theBotRuleMatchesTheTable() throws {
+        let cases = try table("bot-view-table")
+        #expect(cases.count >= 23)
+        for c in cases {
+            let rows = try c.rows.map { try #require(ConversationModel.row(entry(json($0)))) }
+            // No `botView` here: this is the app's own rule, as for live rows.
+            let states = BotHistory.states(rows)
+            #expect(rows.map { states[$0.id] == .hide ? "hide" : "show" } == c.expected, "\(c.name)")
+        }
+    }
+
+    /// The same rows arriving over the event stream hide and show alike.
+    @Test func theOwnerRuleMatchesTheTableLive() throws {
+        for c in try table("owner-view-table") where c.initialTurn == nil {
+            let m = ConversationModel(projectId: "p", sessionId: "s")
+            var marked: String?
+            func endTurn() {
+                if let id = marked { m.apply(event("session_done", #"{"sessionId":"s","status":"completed","forOwner":true,"triggerMessageId":"\#(id)"}"#)) }
+                marked = nil
+            }
+            for (i, r) in c.rows.enumerated() {
+                let o = try json(r)
+                var d: [String: Any] = ["projectId": "p", "sessionId": "s", "messageId": o["messageId"] ?? "row-\(i)", "text": o["text"] ?? ""]
+                let kind: String
+                switch o["role"] as? String {
+                case "user" where o["steered"] as? Bool != true:
+                    endTurn()
+                    kind = "session_started"
+                    d["displayPrompt"] = o["text"]
+                    d["sender"] = o["sender"]
+                    if o["forOwner"] as? Bool == true { marked = (o["sender"] as? [String: Any])?["messageId"] as? String }
+                case "user":
+                    kind = "steered"
+                    d["sender"] = o["sender"]
+                case "assistant": kind = "assistant_text"
+                case "action":
+                    kind = "activity"
+                    d["toolUseId"] = "tool-\(i)"
+                    d["label"] = o["text"]
+                    d["status"] = "done"
+                case "error":
+                    kind = "session_error"
+                    d["message"] = o["text"]
+                default:
+                    let id = o["messageId"] as? String ?? ""
+                    if id.hasPrefix("task:") {
+                        kind = "task_notice"
+                    } else if id.hasPrefix("question-action:") {
+                        kind = "question_agent_action"
+                        d["actionId"] = String(id.dropFirst("question-action:".count))
+                    } else {
+                        kind = "" // reaches the app with the history only
+                    }
+                }
+                if kind.isEmpty {
+                    m.rows.append(ChatRow(role: .notice, text: o["text"] as? String ?? ""))
+                } else {
+                    m.apply(event(kind, String(decoding: try JSONSerialization.data(withJSONObject: d), as: UTF8.self), minute: i))
+                }
+            }
+            endTurn()
+            // A plain notice has no live event, so its verdict is not the app's.
+            let plain = try c.rows.map { r in
+                let o = try json(r)
+                return o["role"] as? String == "notice" && !ConversationModel.alwaysShows(o["messageId"] as? String)
+            }
+            #expect(m.rows.count == c.expected.count, "\(c.name)")
+            for (i, row) in m.rows.enumerated() where i < c.expected.count && !plain[i] {
+                #expect((row.ownerHidden ? "hide" : "show") == c.expected[i], "\(c.name), row \(i)")
+            }
+        }
+    }
+
+    @Test func theServersVerdictHidesHistory() throws {
+        for c in try table("owner-view-table") {
+            let entries = try zip(c.rows, c.expected).map { r, verdict in
+                var o = try json(r)
+                o["ownerView"] = verdict
+                return try entry(o)
+            }
+            #expect(ConversationModel.rows(entries).map { $0.ownerHidden ? "hide" : "show" } == c.expected, "\(c.name)")
+        }
+    }
+}
+
+@MainActor @Suite struct HiddenRunTests {
+    private func agent(_ i: Int, from name: String = "Nightly runner") -> [ChatRow] {
+        var ask = ChatRow(role: .user, text: "ping \(i)", senderKind: "conversation", senderName: name)
+        ask.ownerHidden = true
+        var step = ChatRow(role: .action, text: "Ran a check")
+        step.ownerHidden = true
+        var reply = ChatRow(role: .assistant, text: "pong \(i)")
+        reply.ownerHidden = true
+        reply.replyTo = name
+        return [ask, step, reply]
+    }
+
+    private func labels(_ items: [DisplayItem]) -> [String] {
+        items.map {
+            switch $0 {
+            case .row(let r): r.text
+            case .steps(let rs): "\(rs.count) steps"
+            case .hidden(let h): h.label
+            }
+        }
+    }
+
+    /// The bug: a page of nothing but agent turns drew nothing at all.
+    @Test func aPageOfHiddenRowsStillSaysSo() {
+        let m = ConversationModel(projectId: "p", sessionId: "s")
+        m.rows = (0..<40).flatMap { agent($0) }
+        #expect(labels(m.items) == ["80 hidden messages from Nightly runner"])
+    }
+
+    @Test func namesTheSenderOnlyWhenThereIsOne() {
+        #expect(HiddenRun(agent(1) + agent(2, from: "Ops")).label == "4 hidden messages")
+        #expect(HiddenRun([agent(1)[2]]).label == "1 hidden message from Nightly runner", "a run that starts mid-turn")
+        #expect(HiddenRun([agent(1)[1]]).label == "Hidden activity")
+    }
+
+    @Test func opensARunInPlaceNewestFirst() {
+        let m = ConversationModel(projectId: "p", sessionId: "s")
+        let mine = ChatRow(role: .user, text: "Watch the checks"), end = ChatRow(role: .assistant, text: "All green.")
+        m.rows = [mine] + (0..<40).flatMap { agent($0) } + [end]
+        guard case .hidden(let run) = m.items[1] else { Issue.record("no hidden run"); return }
+        m.reveal(run)
+        #expect(m.showsHidden)
+        // 60 of the 120 rows, and the line still stands for the other 60.
+        #expect(labels(m.items).prefix(3) == ["Watch the checks", "40 hidden messages from Nightly runner", "ping 20"])
+        #expect(labels(m.items).last == "All green.")
+        m.setShowsHidden(false)
+        #expect(labels(m.items) == ["Watch the checks", "80 hidden messages from Nightly runner", "All green."])
+        m.setShowsHidden(true)
+        #expect(labels(m.items)[1] == "40 hidden messages from Nightly runner", "the More menu opens each run the same way")
+    }
+
+    /// "Done." can answer two turns; a replayed event is still one message.
+    @Test func theSameWordsLaterAreAnotherMessage() throws {
+        let m = ConversationModel(projectId: "p", sessionId: "s")
+        let done = #"{"sessionId":"s","text":"Done."}"#
+        for minute in [1, 1, 3] {
+            m.apply(event("session_started", #"{"sessionId":"s","displayPrompt":"continue"}"#, minute: minute))
+            m.apply(event("assistant_text", done, minute: minute))
+        }
+        #expect(m.rows.map(\.text) == ["continue", "Done.", "continue", "Done."])
+
+        // The history already holds the reply: the transcript's time is a moment earlier.
+        let held = try JSONDecoder().decode(HistoryEntry.self, from: Data(#"{"role":"assistant","text":"Done.","ts":"2026-10-01T00:04:59.200Z"}"#.utf8))
+        m.rows = [try #require(ConversationModel.row(held))]
+        m.apply(event("assistant_text", done, minute: 5))
+        #expect(m.rows.count == 1)
+        m.apply(event("assistant_text", done, minute: 6))
+        #expect(m.rows.count == 2)
+    }
+
+    /// A task that waits and starts again says so each time.
+    @Test func taskLinesAreKeptByTheirId() {
+        let m = ConversationModel(projectId: "p", sessionId: "s")
+        for id in ["task:ab:started:1", "task:ab:started:1", "task:ab:started:9"] {
+            m.apply(event("task_notice", #"{"projectId":"p","sessionId":"s","messageId":"\#(id)","text":"Task started: Build"}"#))
+        }
+        #expect(m.rows.map(\.messageId) == ["task:ab:started:1", "task:ab:started:9"])
+    }
+}
+
+@MainActor @Suite struct NeedsYouTests {
+    private func question(_ json: String) throws -> PendingQuestion { try JSONDecoder().decode(PendingQuestion.self, from: Data(json.utf8)) }
+
+    @Test func aFlagIsNotAQuestion() throws {
+        let alone = try question(#"{"projectId":"p","sessionId":"s","question":"Sign in to the store","options":[],"at":"t","id":"aaaa0001","kind":"attention","action":"sign_in","link":"https://example.com/keys"}"#)
+        #expect(alone.asks.isEmpty)
+        #expect(alone.flags.first?.actionLabel == "Sign in")
+        #expect(alone.flags.first?.url?.host() == "example.com")
+        #expect(alone.without(alone.parts[0]) == nil)
+
+        let both = try question(#"{"projectId":"p","sessionId":"s","question":"Sign in","options":[],"at":"t","id":"aaaa0001","kind":"attention","questions":[{"id":"aaaa0001","question":"Sign in","options":[],"kind":"attention","link":"javascript:alert(1)"},{"id":"aaaa0002","question":"Tonight?","options":["Yes","No"]}]}"#)
+        #expect(both.flags.map(\.key) == ["aaaa0001"] && both.asks.map(\.key) == ["aaaa0002"])
+        #expect(both.flags[0].url == nil, "only a web address is a link")
+        let rest = try #require(both.without(both.flags[0]))
+        #expect(rest.at == "t" && rest.flags.isEmpty && rest.parts.map(\.key) == ["aaaa0002"])
+        #expect(rest.asks.first?.options == ["Yes", "No"])
+    }
+
+    @Test func doneNamesItsItem() throws {
+        let encode = { (b: DismissQuestionBody) in try JSONSerialization.jsonObject(with: JSONEncoder().encode(b)) as? [String: Any] }
+        #expect(try encode(DismissQuestionBody(projectId: "p", sessionId: "s", at: "t"))?["ids"] == nil, "the whole card")
+        #expect(try encode(DismissQuestionBody(projectId: "p", sessionId: "s", at: "t", ids: ["aaaa0001"]))?["ids"] as? [String] == ["aaaa0001"])
+    }
+
+    /// The card leaves room for the conversation and the message box.
+    @Test func theCardKeepsToItsShare() {
+        #expect(QuestionCard.maxBody(room: 730) <= 240, "the middle of the screen stays the conversation's")
+        #expect(QuestionCard.maxBody(room: 730, beside: 2) <= 296)
+        #expect(QuestionCard.maxBody(room: 300) == 96, "never less than a few lines")
+    }
+
+    @Test func aTaskSaysSinceWhenItWaits() throws {
+        let today = Date.now.addingTimeInterval(-60).ISO8601Format()
+        let t = try JSONDecoder().decode(ConvTask.self, from: Data(#"{"id":"a","title":"Key","status":"blocked","needsOwner":true,"blockedReason":"no key","blockedSince":"\#(today)","updatedAt":"\#(today)"}"#.utf8))
+        #expect(t.waitsOnOwner)
+        #expect(t.metaLine.hasPrefix("waiting on you since "))
+        let old = try #require(AppModel.isoDate("2026-01-05T07:00:00Z"))
+        #expect(ConvTask.clock(old).contains("5"), "the day, when it is not today")
     }
 }

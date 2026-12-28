@@ -24,21 +24,26 @@ struct ConvTask: Decodable, Sendable, Identifiable, Hashable {
     var updatedAt: String?
     var startedAt: String?
     var doneAt: String?
+    /// When it last became blocked.
+    var blockedSince: String?
     var revision: Int?
 
     var state: String { status ?? "open" }
     var isDone: Bool { state == "done" }
     var isBlocked: Bool { state == "blocked" }
     var isInProgress: Bool { state == "in_progress" }
+    /// Blocked until the owner does or decides something.
+    var waitsOnOwner: Bool { isBlocked && needsOwner == true }
     var displayTitle: String { (title?.isEmpty == false ? title : nil) ?? "Untitled task" }
 
     /// "worker · Sonnet · started 14:05 · added by the agent · 2 min. ago"
     var metaLine: String {
         var parts: [String] = []
         if let a = assignee, !a.isEmpty { parts.append(a) }
-        if let s = startedAt, let d = AppModel.isoDate(s) {
-            parts.append("started " + d.formatted(date: .omitted, time: .shortened))
-        }
+        // The panel's wording: each state says when it began.
+        if isInProgress, let s = startedAt, let d = AppModel.isoDate(s) { parts.append("started " + Self.clock(d)) }
+        if isDone, let s = doneAt, let d = AppModel.isoDate(s) { parts.append("done " + Self.clock(d)) }
+        if waitsOnOwner, let s = blockedSince ?? updatedAt, let d = AppModel.isoDate(s) { parts.append("waiting on you since " + Self.clock(d)) }
         if let by = addedBy {
             // Another chat adds under its title, the Bot as "the Bot".
             var label = by.label ?? ""
@@ -53,10 +58,17 @@ struct ConvTask: Decodable, Sendable, Identifiable, Hashable {
             }
             if !label.isEmpty { parts.append("added by " + label) }
         }
-        if let u = updatedAt, let d = AppModel.isoDate(u) {
+        // Says it once: these three already carry their time.
+        if !isInProgress, !isDone, !waitsOnOwner, let u = updatedAt, let d = AppModel.isoDate(u) {
             parts.append(d.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))
         }
         return parts.joined(separator: " · ")
+    }
+
+    /// "14:05", with the day when it is not today.
+    static func clock(_ d: Date) -> String {
+        let time = d.formatted(date: .omitted, time: .shortened)
+        return Calendar.current.isDateInToday(d) ? time : d.formatted(.dateTime.day().month(.abbreviated)) + " " + time
     }
 }
 
@@ -124,6 +136,8 @@ final class TaskListStore {
 
     let projectId: String
     @ObservationIgnored private let app: AppModel
+    /// Two refreshes can cross; only the newest one's answer counts.
+    @ObservationIgnored private var latest = 0
 
     init(projectId: String, app: AppModel) {
         self.projectId = projectId
@@ -152,8 +166,11 @@ final class TaskListStore {
 
     func refresh(sessionId: String?) async {
         guard let sessionId, let client = app.client else { return }
+        latest += 1
+        let mine = latest
         do {
             let r = try await client.get("/api/tasks", query: ["projectId": projectId, "sessionId": sessionId], as: TaskListReply.self)
+            guard mine == latest else { return }
             tasks = r.tasks ?? []
             counts = r.counts ?? TaskCounts()
             unsupported = false
@@ -180,14 +197,27 @@ final class TaskListStore {
 
     func update(sessionId: String?, _ task: ConvTask, title: String? = nil, status: String? = nil, position: Double? = nil) async {
         guard let sessionId, let client = app.client else { return }
-        let body = TaskUpdateBody(projectId: projectId, sessionId: sessionId, id: task.id, revision: task.revision, title: title, status: status, position: position)
-        await mutate(sessionId: sessionId) { _ = try await client.post("/api/tasks/update", body) }
+        func write(_ revision: Int?) async throws {
+            _ = try await client.post("/api/tasks/update", TaskUpdateBody(projectId: self.projectId, sessionId: sessionId, id: task.id, revision: revision, title: title, status: status, position: position))
+        }
+        await mutate(sessionId: sessionId) {
+            do {
+                try await write(task.revision)
+            } catch let e as APIError where e.status == 409 {
+                // The agent touched it since (it does so all the time). What
+                // was tapped still holds: once more, on the current revision.
+                await self.refresh(sessionId: sessionId)
+                guard let now = self.tasks.first(where: { $0.id == task.id }) else { throw e }
+                try await write(now.revision)
+            }
+        }
     }
 
     func markDone(sessionId: String?, _ task: ConvTask) async {
         await update(sessionId: sessionId, task, status: "done")
     }
 
+    /// Reopen a finished task, or unblock a blocked one.
     func reopen(sessionId: String?, _ task: ConvTask) async {
         await update(sessionId: sessionId, task, status: "open")
     }
@@ -204,21 +234,19 @@ final class TaskListStore {
         await mutate(sessionId: sessionId) { _ = try await client.post("/api/tasks/remove", body) }
     }
 
-    /// Runs one write, then reads the list again. A 409 `task_stale` means
-    /// the task changed under us: the refetch shows the current one.
+    /// Runs one write, then reads the list again, so a refused one shows the
+    /// task as it is now, and why.
     @discardableResult
     private func mutate(sessionId: String, _ work: () async throws -> Void) async -> Bool {
-        var ok = true
+        var failure: String?
         do {
             try await work()
-            error = nil
-        } catch let e as APIError where e.status == 409 {
-            ok = false
         } catch {
-            ok = false
-            self.error = error.localizedDescription
+            failure = error.localizedDescription
         }
         await refresh(sessionId: sessionId)
-        return ok
+        // After the refresh, which clears its own error.
+        error = failure
+        return failure == nil
     }
 }

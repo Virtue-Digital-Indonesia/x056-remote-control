@@ -1323,6 +1323,12 @@ Contract: `docs/question-tools-contract.md`.
   action, the reason, the link in a new tab, Done) above the normal card; the
   card host keeps `.qcard` so every `.qcard.pending` lookup finds the batch.
   Tests: `test/needs-me-flag.test.ts`, browser `needs-me-flag.cjs`.
+  **iOS (2026-12-28)**: `Views/QuestionCard.swift` draws flags as amber
+  blocks (link, Done) above the questions. The card's header and answer row
+  are fixed and only its middle scrolls, capped to the room left above the
+  keyboard (`QuestionCard.maxBody`), so a 500-character question or
+  200-character options never push the composer or the card's own buttons
+  off screen; options over 26 characters are full-width rows, not capsules.
 - **Fallback removed (2026-11-25)**: the `<<<ASK>>>` parser and
   `<<<RESOLVED>>>` closing, and their `question_fallback` log, are gone (it
   fired twice ever, last 2026-11-02). Reply text never opens or closes a card;
@@ -1418,9 +1424,12 @@ contract `docs/task-list-contract.md`.
 - **Panel**: `#tasksBar` above the composer, one fixed-height line with counts
   and a segmented progress bar; the list is an out-of-flow popover anchored
   above it (the chat and the composer never move; `test/browser/tasks-strip.cjs`
-  measures it); `+` menu "Add a task". **iOS**: a strip above the composer and a
-  sheet (`ios/X056/App/TaskList.swift`, `Views/TaskListViews.swift`), written
-  but unbuilt here: `docs/ios-task-list.patch` is for the Mac.
+  measures it); `+` menu "Add a task". **iOS** (built and tested on the Mac
+  2026-12-28; `docs/ios-task-list.patch` is in the tree, do not apply it
+  again): a strip above the composer and a sheet (`App/TaskList.swift`,
+  `Views/TaskListViews.swift`), "Add a task" in the `+` menu, Unblock and
+  "waiting on you since" as on the panel, live `task_notice` lines. A 409
+  `task_stale` is retried once on the fresh revision.
 
 ## Memory import and the source index (2026-12-25)
 
@@ -1551,6 +1560,15 @@ Contract: `docs/owner-view-all-contract.md`; shared table
   with `ownerView: "hide"` fold away. Live, a `session_started` from an agent
   sender opens a hidden turn, and `session_done {forOwner}` or `owner_view`
   shows it. More > "Show N hidden messages" shows hidden rows, dimmed.
+  **Never an empty screen (2026-12-28)**: a history page that was all agent
+  traffic drew nothing, not even "Show earlier messages". Now a load keeps
+  paging until 8 messages are for the owner (at most 8 pages or 4 s), each
+  hidden run is one line ("300 hidden messages from X", the panel's words;
+  a tap opens its newest 60 in place), and "Show earlier messages" shows
+  whenever there is more. A live row repeats a history row only when its
+  words AND its time match (`ChatRow.holds`), so a second "Done." is not
+  lost. `X056Tests` runs both shared rule tables (`owner-view-table.json`,
+  `bot-view-table.json`) over the app's rows, so a rule change here fails there.
 
 ## Delegates: an orchestrator's hidden workers (`server/delegates.ts`)
 

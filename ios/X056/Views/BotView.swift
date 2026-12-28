@@ -158,6 +158,8 @@ private struct BotHome: View {
     @Environment(AppModel.self) private var app
     let model: ConversationModel
     let dictation: Dictation
+    /// The height between the bars, without the keyboard.
+    @State private var room: CGFloat = 0
 
     private let endID = "bot-end"
 
@@ -180,7 +182,14 @@ private struct BotHome: View {
                             app.botPath.append(.conversation(projectId: m.projectId, sessionId: m.sessionId))
                         }
                     }
-                    BotThread(model: model)
+                    BotThread(model: model) {
+                        // Stay on the message that was on top.
+                        let top = model.items.first?.id
+                        Task {
+                            await model.loadOlder()
+                            if let top { proxy.scrollTo(top, anchor: .top) }
+                        }
+                    }
                     Color.clear.frame(height: 1).id(endID)
                 }
                 .padding(.vertical, 8)
@@ -188,7 +197,8 @@ private struct BotHome: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: model.rows.count) { _, _ in
+            // The newest row, not the count: earlier ones arrive above.
+            .onChange(of: model.rows.last?.id) { _, _ in
                 withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo(endID, anchor: .bottom) }
             }
             .onChange(of: model.loading) { _, loading in
@@ -197,8 +207,9 @@ private struct BotHome: View {
             // The new message scrolls into view from rows.count above: one
             // scroll, not two racing the keyboard.
             .safeAreaBar(edge: .bottom) {
-                BotInput(model: model, dictation: dictation)
+                BotInput(model: model, dictation: dictation, room: room)
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
         }
     }
 
@@ -358,14 +369,24 @@ private struct MomentCard: View {
 private struct BotThread: View {
     @Environment(AppModel.self) private var app
     let model: ConversationModel
+    let loadEarlier: () -> Void
 
     var body: some View {
         // Hidden rows show only on request, and dimmed, so the quiet view
         // stays the obvious one.
         let states = model.botStates
         VStack(alignment: .leading, spacing: 16) {
-            if model.showSystemHistory {
-                Button { withAnimation(.snappy) { model.showSystemHistory = false } } label: {
+            if model.canLoadOlder {
+                Button { loadEarlier() } label: {
+                    if model.loadingOlder { ProgressView() } else { Text("Show earlier messages") }
+                }
+                .buttonStyle(.glass)
+                .controlSize(.small)
+                .disabled(model.loadingOlder)
+                .frame(maxWidth: .infinity)
+            }
+            if model.showsHidden {
+                Button { withAnimation(.snappy) { model.setShowsHidden(false) } } label: {
                     Label("Showing system messages · Hide", systemImage: "eye.slash")
                         .font(.footnote.weight(.medium))
                         .padding(.horizontal, 12)
@@ -380,6 +401,7 @@ private struct BotThread: View {
                 switch item {
                 case .row(let r): BotLine(row: r, brief: states[r.id] == .brief).opacity(states[r.id] == .hide ? 0.6 : 1)
                 case .steps(let rs): BotLookups(rows: rs).opacity(states[rs[0].id] == .hide ? 0.6 : 1)
+                case .hidden(let run): HiddenRunRow(run: run) { withAnimation(.snappy) { model.reveal(run) } }
                 }
             }
             if model.isWorking {
@@ -409,8 +431,9 @@ private struct BotLine: View {
         switch row.role {
         case .user:
             // Its setup message is for the Bot, not for this screen.
-            if let kind = row.senderKind, BotHistory.turnKinds.contains(kind) {
-                SystemNote(kind: kind, text: row.text)
+            // An agent's message is not yours, whatever side a bubble is on.
+            if let kind = row.senderKind, !BotHistory.turn(kind).isEmpty {
+                SystemNote(kind: kind, sender: row.sender, text: row.text)
             } else if !row.text.hasPrefix(AppModel.botSetupPrefix) {
                 HStack {
                     Spacer(minLength: 56)
@@ -462,10 +485,11 @@ private struct BotLine: View {
 /// A message the gateway or a helper sent the Bot, shown in system history.
 private struct SystemNote: View {
     let kind: String
+    let sender: String?
     let text: String
 
     var body: some View {
-        let (label, icon) = Self.label(kind)
+        let (label, icon) = Self.label(kind, sender)
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: icon)
                 .font(.footnote.weight(.semibold))
@@ -488,11 +512,12 @@ private struct SystemNote: View {
         .contextMenu { CopyButton(text: text) }
     }
 
-    static func label(_ kind: String) -> (String, String) {
+    static func label(_ kind: String, _ sender: String?) -> (String, String) {
         switch kind {
         case "bot_event": return ("Digest from the gateway", "tray.full")
         case "bot_brief": return ("Morning brief request", "sun.max")
-        default: return ("Advisor", "lightbulb")
+        case "advisor": return ("Advisor", "lightbulb")
+        default: return (sender ?? "Another agent", "arrow.turn.down.right")
         }
     }
 }
@@ -559,12 +584,12 @@ struct SystemHistoryToggle: View {
         // The panel's wording (Today > "Show N hidden system messages").
         let hidden = model.hiddenCount
         let noun = model.isBot ? "system message" : "message"
-        Button(model.showSystemHistory ? "Hide \(noun)s"
+        Button(model.showsHidden ? "Hide \(noun)s"
                : hidden == 1 ? "Show 1 hidden \(noun)" : "Show \(hidden) hidden \(noun)s",
-               systemImage: model.showSystemHistory ? "eye.slash" : "eye") {
-            withAnimation(.snappy) { model.showSystemHistory.toggle() }
+               systemImage: model.showsHidden ? "eye.slash" : "eye") {
+            withAnimation(.snappy) { model.setShowsHidden(!model.showsHidden) }
         }
-        .disabled(!model.showSystemHistory && hidden == 0)
+        .disabled(!model.showsHidden && hidden == 0)
     }
 }
 
@@ -620,6 +645,7 @@ private struct BotLookups: View {
 private struct BotInput: View {
     let model: ConversationModel
     let dictation: Dictation
+    let room: CGFloat
     @State private var text = ""
     /// From a send until its turn shows as working. The box is empty then,
     /// but the suggestions must not come back: they slid in and popped out
@@ -642,7 +668,7 @@ private struct BotInput: View {
         let suggest = empty && !sending && !dictation.isListening && !model.isWorking && model.question == nil
         VStack(spacing: 10) {
             if let q = model.question {
-                QuestionCard(question: q, model: model, folded: typing)
+                QuestionCard(question: q, model: model, folded: typing, maxBody: QuestionCard.maxBody(room: room))
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if suggest {

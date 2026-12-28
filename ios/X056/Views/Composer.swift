@@ -25,8 +25,11 @@ struct ComposerArea: View {
     let model: ConversationModel
     /// Folded while reading back through history.
     @Binding var folded: Bool
+    /// The height there is for the conversation and this together.
+    var room: CGFloat = 0
     var jumpToLatest: () -> Void = {}
-    var openTasks: () -> Void = {}
+    /// True: with the cursor in the add field.
+    var openTasks: (Bool) -> Void = { _ in }
     var openAutopilot: () -> Void = {}
     @Environment(AppModel.self) private var app
     @State private var showQueue = false
@@ -93,19 +96,25 @@ struct ComposerArea: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if let q = model.question {
-                    QuestionCard(question: q, model: model, folded: typing)
+                    QuestionCard(question: q, model: model, folded: typing, maxBody: QuestionCard.maxBody(room: room, beside: strips))
                 }
                 if model.taskList.showsStrip {
-                    TaskStrip(store: model.taskList, open: openTasks)
+                    TaskStrip(store: model.taskList) { openTasks(false) }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if !model.queued.isEmpty {
                     QueueStrip(model: model) { showQueue = true }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                Composer(model: model, showQueue: $showQueue, editing: $typing)
+                Composer(model: model, showQueue: $showQueue, editing: $typing, addTask: model.taskList.unsupported || model.sessionId == nil ? nil : { openTasks(true) })
             }
         }
+    }
+
+    /// The bars that share the bottom of the screen with a question card.
+    private var strips: Int {
+        [model.banner != nil, model.sendError != nil, model.sessionId.flatMap { app.autopilot[$0] } != nil,
+         model.taskList.showsStrip, !model.queued.isEmpty].count { $0 }
     }
 }
 
@@ -115,6 +124,8 @@ struct Composer: View {
     @Binding var showQueue: Bool
     /// Set while the message box has the keyboard.
     var editing: Binding<Bool>? = nil
+    /// Opens the task list to add one; nil when there is no list here.
+    var addTask: (() -> Void)? = nil
     @State private var text = ""
     @State private var files: [PendingFile] = []
     @State private var picks: [PhotosPickerItem] = []
@@ -152,6 +163,10 @@ struct Composer: View {
                     Button("Photos", systemImage: "photo.on.rectangle") { showPhotos = true }
                     Button("Files", systemImage: "folder") { showFiles = true }
                     Button("Paste", systemImage: "doc.on.clipboard") { pasteFromMenu() }
+                    if let addTask {
+                        Divider()
+                        Button("Add a task", systemImage: "checklist", action: addTask)
+                    }
                 } label: {
                     Image(systemName: "plus")
                         .font(.title3.weight(.medium))

@@ -18,6 +18,16 @@ struct X056App: App {
         return nil
     }
 
+    #if DEBUG
+    /// `-X056Open <projectId> <sessionId>`: straight to a conversation, for
+    /// the UI tests and screenshots (`simctl openurl` stops at an alert).
+    private func openFromArguments() {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-X056Open"), i + 2 < args.count else { return }
+        app.open(projectId: args[i + 1], sessionId: args[i + 2])
+    }
+    #endif
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -26,6 +36,9 @@ struct X056App: App {
                 .preferredColorScheme(Self.forcedScheme)
                 .onOpenURL { app.open($0) }
                 .task { LiveTurns.shared.resume() }
+                #if DEBUG
+                .task { openFromArguments() }
+                #endif
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
