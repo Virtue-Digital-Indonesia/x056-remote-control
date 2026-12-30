@@ -77,6 +77,9 @@ final class AppModel {
     var botPath: [Route] = []
     /// The Bot, open over the tabs.
     var botOpen = false
+    /// Bumped when a notification or a Live Activity opens something. Every
+    /// sheet closes on it (`closesOnJump`), or it would cover what was opened.
+    private(set) var jumps = 0
 
     /// The fleet, for the Accounts tab and the composer's account chip.
     var accounts: [Account] = []
@@ -122,6 +125,8 @@ final class AppModel {
     @ObservationIgnored private var lastSeq: Int
     @ObservationIgnored private var streamTask: Task<Void, Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    /// The load a fresh start began without waiting for the stream.
+    @ObservationIgnored private var firstLoad: Task<Void, Never>?
     @ObservationIgnored private var open: [ObjectIdentifier: ConversationModel] = [:]
     @ObservationIgnored private var presenceTask: Task<Void, Never>?
     /// This install's presence id; the gateway keeps one entry per client.
@@ -937,6 +942,10 @@ final class AppModel {
         streamTask?.cancel()
         guard let client else { return }
         connection = .connecting
+        // The stream counts as open only with its first byte, which on a quiet
+        // gateway is the ping, up to 15 s away. A fresh start does not wait for
+        // it: no list means no titles, no question cards, an empty Home.
+        if !projectsLoaded, firstLoad == nil { firstLoad = Task { await refreshAll() } }
         streamTask = Task { [weak self] in
             var delay = 1.0
             while !Task.isCancelled {
@@ -966,6 +975,7 @@ final class AppModel {
     func disconnect() {
         streamTask?.cancel()
         streamTask = nil
+        firstLoad = nil
         connection = .offline
     }
 
@@ -989,8 +999,12 @@ final class AppModel {
     private func streamOpened() {
         connection = .live
         // Like the panel's onopen: rehydrate whatever the replay buffer can't cover.
+        // (What happened since that first load began is in the replay.)
+        let first = firstLoad
+        firstLoad = nil
         Task {
-            await refreshAll()
+            if let first { await first.value }
+            if first == nil || !projectsLoaded { await refreshAll() }
             for m in open.values { await m.reload() }
         }
     }
@@ -1144,7 +1158,19 @@ final class AppModel {
         }
     }
 
-    /// Route a notification tap to its conversation.
+    /// A tapped notification. Most are about a conversation. An approval is
+    /// decided on Home, and one that names no project (a restart that stopped
+    /// several, a login about to end) has no conversation to open.
+    func openNotice(projectId: String, sessionId: String?, bot: Bool, kind: String?, link: String?) {
+        guard projectId.isEmpty || kind == "mcp_approval" else {
+            return open(projectId: projectId, sessionId: sessionId, bot: bot)
+        }
+        jumps += 1
+        botOpen = false
+        homePath = []
+        tab = link == "/?accounts=1" ? .accounts : .home
+    }
+
     /// `x056://conversation?projectId=…&sessionId=…`, from a Live Activity.
     func open(_ url: URL) {
         guard url.scheme == "x056", url.host() == "conversation",
@@ -1157,6 +1183,7 @@ final class AppModel {
     /// project list has loaded on a cold launch.
     func open(projectId: String, sessionId: String?, bot: Bool = false) {
         guard !projectId.isEmpty else { return }
+        jumps += 1
         // The Bot's chat opens as the Bot, not as a plain conversation.
         if bot || isBotProject(projectId) {
             botPath = []

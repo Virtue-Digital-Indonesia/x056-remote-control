@@ -60,7 +60,7 @@ struct ProjectsView: View {
                 Button("Settings", systemImage: "gearshape") { showSettings = true }
             }
         }
-        .sheet(isPresented: $showSettings) { SettingsView() }
+        .sheet(isPresented: $showSettings) { SettingsView().closesOnJump() }
     }
 }
 
@@ -168,7 +168,7 @@ struct SpaceView: View {
         }
         .refreshable { await app.refreshProjects() }
         .sheet(isPresented: $showNew) {
-            NewConversationSheet(initialSpace: spaceId) { route in app.path.append(route) }
+            NewConversationSheet(initialSpace: spaceId) { route in app.path.append(route) }.closesOnJump()
         }
         .navigationTitle(name)
         .toolbarTitleDisplayMode(.inline)

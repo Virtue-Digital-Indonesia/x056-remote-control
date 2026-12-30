@@ -490,8 +490,10 @@ export function noticeFor(kind: string, data: Record<string, unknown>, ctx: Noti
     case 'restart_interrupted': {
       const n = Number(data.count) || 0;
       if (n <= 0) return null;
+      // "Open it to resume": a tap opens it. Several have no one place to go.
+      const only = n === 1 && Array.isArray(data.sessions) ? data.sessions[0] as { projectId?: string; sessionId?: string | null } | undefined : undefined;
       return make('normal', 'needs_you', n === 1 ? '1 conversation was interrupted by a restart. Open it to resume.' : `${n} conversations were interrupted by a restart. Open them to resume.`,
-        `restart:${data.bootAt}`, { title: 'x056 restarted', tag: 'x056-restart', link: '/' });
+        `restart:${data.bootAt}`, { title: 'x056 restarted', tag: 'x056-restart', ...(only?.projectId && only.sessionId ? { projectId: only.projectId, sessionId: only.sessionId, link } : { link: '/' }) });
     }
   }
   return null;

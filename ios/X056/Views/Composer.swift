@@ -68,7 +68,7 @@ struct ComposerArea: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
-        .sheet(isPresented: $showQueue) { QueueSheet(model: model) }
+        .sheet(isPresented: $showQueue) { QueueSheet(model: model).closesOnJump() }
     }
 
     private var fullArea: some View {
@@ -218,7 +218,11 @@ struct Composer: View {
                 text = draft
             }
         }
-        .sheet(isPresented: $showHelpers) { HelpersSheet(model: model) }
+        .sheet(isPresented: $showHelpers) { HelpersSheet(model: model).closesOnJump() }
+        .onChange(of: app.jumps) {
+            showPhotos = false
+            showFiles = false
+        }
     }
 
     private var placeholder: String {
@@ -342,7 +346,7 @@ struct RunChip: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Model and effort: \(summary)")
-        .sheet(isPresented: $show) { ModelEffortSheet(model: model) }
+        .sheet(isPresented: $show) { ModelEffortSheet(model: model).closesOnJump() }
     }
 
     private var picker: String { model.router == "decisions" ? "OpenAI" : "Jev" }

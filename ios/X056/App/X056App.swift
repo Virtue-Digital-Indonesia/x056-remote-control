@@ -134,16 +134,33 @@ extension View {
     /// Every tab pushes the same screens.
     func routes() -> some View {
         navigationDestination(for: Route.self) { route in
-            switch route {
-            case .project(let id):
-                ConversationsView(projectId: id)
-            case .space(let id):
-                SpaceView(spaceId: id)
-            case .conversation(let pid, let sid):
-                ConversationView(projectId: pid, sessionId: sid)
-            case .draft(let pid, let id):
-                ConversationView(projectId: pid, sessionId: nil, draftID: id)
+            Group {
+                switch route {
+                case .project(let id):
+                    ConversationsView(projectId: id)
+                case .space(let id):
+                    SpaceView(spaceId: id)
+                case .conversation(let pid, let sid):
+                    ConversationView(projectId: pid, sessionId: sid)
+                case .draft(let pid, let id):
+                    ConversationView(projectId: pid, sessionId: nil, draftID: id)
+                }
             }
+            // A notification swaps the route in place. Without its own identity
+            // the new screen kept the old one's state: the chat you were in.
+            .id(route)
         }
+    }
+
+    /// On a sheet's content: it closes when a notification opens something.
+    func closesOnJump() -> some View { modifier(ClosesOnJump()) }
+}
+
+private struct ClosesOnJump: ViewModifier {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        content.onChange(of: app.jumps) { dismiss() }
     }
 }

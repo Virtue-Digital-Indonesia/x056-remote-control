@@ -2123,6 +2123,22 @@ tiers THERE, and keep `test/notices.test.ts` in step.
   boot. The tab title shows "(N) " for what needs you; the app badge is the
   bell count.
 
+- **A tap opens what the notice is about (2026-12-30, Efran: "clicking on
+  notifications does not always open the relevant convo").** App: a chat
+  opened over another kept the old one, because SwiftUI reuses a destination
+  whose route is swapped in place (`routes()` gives each its `.id(route)`),
+  and an open sheet stayed on top. `AppModel.jumps` is bumped by every tap;
+  **a new sheet's content needs `.closesOnJump()`**. `openNotice`: an approval
+  opens Home (its buttons are there), a login notice Accounts, any other
+  without a project Home. Panel: a project not yet in `projCache` (the list is
+  not refreshed while the tab is hidden) is loaded first, and a notice about no
+  conversation opens its own link. A restart that stopped ONE conversation
+  names it in its notice, not in the event. **iOS reports a stream as open
+  only with its first body byte**, so on a quiet gateway a cold start had no
+  chat list (no title, no card) until the 15 s ping: the app now loads the list
+  without waiting (`firstLoad`) and the stream route pings at once. Tests: `testTap*` in `FlowTests`,
+  `NotificationTapTests`, browser `notification-open.cjs`.
+
 ## Live Activities: the iPhone's Lock Screen (`server/live-activity.ts`, 2026-12-29)
 
 Efran: "i need a way to disable live activities and pls improve live

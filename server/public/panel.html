@@ -5737,11 +5737,22 @@ if (!(window.ComposerFormat && window.ComposerFormat.highlightLines)) {
   // every 15 s while visible.
   setInterval(function () { reportPresence(false); }, 1000);
   currentEndpoint().then(function () { reportPresence(true); });
-  // Notification tap (from the service worker) → open that project.
+  // Notification tap (from the service worker) → open what it is about.
+  function openNotified(d) {
+    if (window.rcProjectSpaces?.enabled() && d.sessionId) window.rcProjectSpaces.openConversation(d.projectId, d.sessionId);
+    else if (d.sessionId) rcEngine.select(d.projectId, d.sessionId);
+    else switchProject(projCache[d.projectId]);
+  }
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', function (e) {
       var d = e.data || {};
-      if (d.type === 'x056-open' && d.projectId && projCache[d.projectId]) { if(window.rcProjectSpaces?.enabled()&&d.sessionId)window.rcProjectSpaces.openConversation(d.projectId,d.sessionId);else if(d.sessionId)rcEngine.select(d.projectId,d.sessionId);else switchProject(projCache[d.projectId]); }
+      if (d.type !== 'x056-open') return;
+      if (d.projectId && projCache[d.projectId]) return openNotified(d);
+      // Not in the list yet: the list is not refreshed while the tab is hidden,
+      // so a chat made meanwhile is unknown until it is read again.
+      if (d.projectId) return void loadProjects().then(function () { if (projCache[d.projectId]) openNotified(d); });
+      // About no conversation (a login about to end, storage): its own page.
+      if (d.url && d.url !== '/' && d.url.charAt(0) === '/' && d.url.charAt(1) !== '/') location.assign(d.url);
     });
   }
 

@@ -22,7 +22,7 @@ private struct MessageMenu: ViewModifier {
                 CopyButton(text: text)
                 Button("Select Text", systemImage: "text.cursor") { selecting = true }
             }
-            .sheet(isPresented: $selecting) { SelectTextSheet(text: text, markdown: markdown) }
+            .sheet(isPresented: $selecting) { SelectTextSheet(text: text, markdown: markdown).closesOnJump() }
     }
 }
 

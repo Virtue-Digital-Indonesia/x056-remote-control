@@ -392,6 +392,9 @@ export class ApiController {
       unsub = this.manager.subscribe((e) => writer.send(sseFrame(e)), sinceSeq);
     } finally { writer.replaying = false; }
     if (done) unsub();
+    // Something at once: iOS reports a response only with its first body byte,
+    // so with nothing to replay the app sat unopened until the first ping.
+    else writer.ping();
     res.on('close', cleanup);
     res.on('error', cleanup);
   }

@@ -1023,6 +1023,101 @@ final class FlowTests: XCTestCase {
         api("POST", "/api/questions/ask", ["from": ref["sessionId"]!, "projectId": ref["projectId"]!, "sessionId": ref["sessionId"]!, "questions": questions])
     }
 
+    /// A tapped notification (or a Live Activity) opens its conversation
+    /// whatever was on screen: both go through `AppModel.open`, reached here by
+    /// the app's own link.
+    private func follow(_ ref: [String: Any], in app: XCUIApplication) {
+        var c = URLComponents()
+        c.scheme = "x056"
+        c.host = "conversation"
+        c.queryItems = [URLQueryItem(name: "projectId", value: ref["projectId"] as? String), URLQueryItem(name: "sessionId", value: ref["sessionId"] as? String)]
+        XCUIDevice.shared.system.open(c.url!)
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let ok = springboard.buttons["Open"]
+        if ok.waitForExistence(timeout: 2) { ok.tap() }
+    }
+
+    private func assertShows(_ title: String, in app: XCUIApplication, over what: String, line: UInt = #line) {
+        let bar = app.navigationBars[title]
+        let there = bar.waitForExistence(timeout: 6)
+        sleep(1)
+        snapshot(app, "60-tap-over-\(what.replacingOccurrences(of: " ", with: "-"))")
+        XCTAssertTrue(there && bar.isHittable, "over \(what): expected \(title), bars: \(app.navigationBars.allElementsBoundByIndex.map { $0.identifier })", line: line)
+        XCTAssertTrue(app.textViews["composer"].isHittable, "over \(what): the composer is covered", line: line)
+    }
+
+    private static let homepage = "Build the new homepage", findings = "Review accessibility findings"
+
+    func testTapOverAnotherConversation() throws {
+        let (app, _) = try openFixture(Self.homepage)
+        XCTAssertTrue(app.navigationBars[Self.homepage].waitForExistence(timeout: 20), "a chat opened before the list loaded gets its title")
+        follow(try conversationRef(Self.findings), in: app)
+        assertShows(Self.findings, in: app, over: "another chat")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label ENDSWITH %@", "(#80)")).firstMatch.waitForExistence(timeout: 8) || app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "(#")).firstMatch.exists, "its own messages")
+    }
+
+    func testTapOverASheetInAConversation() throws {
+        let (app, _) = try openFixture(Self.homepage)
+        app.buttons["Agents"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Done"].firstMatch.waitForExistence(timeout: 5))
+        follow(try conversationRef(Self.findings), in: app)
+        assertShows(Self.findings, in: app, over: "a sheet")
+    }
+
+    func testTapOverSettings() throws {
+        let (app, _) = try openFixture(Self.homepage)
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["Projects"].firstMatch.tap()
+        app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Signed in with"].waitForExistence(timeout: 10))
+        // The harder case: its "Sign out?" question is up over it too.
+        let signOut = app.buttons["Sign out"].firstMatch
+        for _ in 0..<5 where !signOut.isHittable { app.swipeUp() }
+        signOut.tap()
+        XCTAssertTrue(app.staticTexts["Sign out of this gateway?"].waitForExistence(timeout: 5))
+        follow(try conversationRef(Self.findings), in: app)
+        assertShows(Self.findings, in: app, over: "settings")
+    }
+
+    /// The Bot covers everything, so it has to wait for a sheet to go.
+    /// (Fixture: X056_TEST_CHAT=1.)
+    func testBotTapOverSettings() throws {
+        let bot = try XCTUnwrap(api("POST", "/api/bot", ["enabled": true]))
+        guard bot["sessionId"] is String else { throw XCTSkip("the fixture has no Bot (is X056_TEST_CHAT=1 set?)") }
+        let (app, _) = try openFixture(Self.homepage)
+        for _ in 0..<2 { // Twice: Settings and the Bot both open again.
+            app.navigationBars.buttons.firstMatch.tap()
+            app.buttons["Projects"].firstMatch.tap()
+            app.buttons["Settings"].firstMatch.tap()
+            XCTAssertTrue(app.staticTexts["Signed in with"].waitForExistence(timeout: 10))
+            follow(bot, in: app)
+            XCTAssertTrue(app.buttons["Back"].firstMatch.waitForExistence(timeout: 8), "the Bot opens over what was a sheet")
+            XCTAssertFalse(app.staticTexts["Signed in with"].exists)
+            sleep(1)
+            snapshot(app, "61-bot-after-settings")
+            follow(try conversationRef(Self.findings), in: app)
+            assertShows(Self.findings, in: app, over: "the bot after settings")
+        }
+    }
+
+    /// Closed: the tap starts the app, with no launch arguments.
+    func testTapWithTheAppClosed() throws {
+        let (app, _) = try openFixture(Self.homepage)
+        app.terminate()
+        follow(try conversationRef(Self.findings), in: app)
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15))
+        assertShows(Self.findings, in: app, over: "a cold start")
+    }
+
+    func testTapOverTheBot() throws {
+        let (app, _) = try openFixture(Self.homepage)
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["Bot"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Back"].firstMatch.waitForExistence(timeout: 10))
+        follow(try conversationRef(Self.findings), in: app)
+        assertShows(Self.findings, in: app, over: "the bot")
+    }
+
     /// The newest 300 rows are another chat's: the app read one page, hid all
     /// of it and stayed empty. (Fixture: X056_TEST_AGENT_RUN=1.)
     func testAgentTurnsNeverLeaveAnEmptyScreen() throws {

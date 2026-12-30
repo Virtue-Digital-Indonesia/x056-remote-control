@@ -334,6 +334,32 @@ private func event(_ kind: String, _ data: String, seq: Int = 1, minute: Int = 0
         app.open(projectId: "unknown", sessionId: "x", bot: true)
         #expect(app.botOpen)
     }
+
+    /// Every tap closes what is open over the app, and one about no
+    /// conversation still goes where it can be acted on.
+    @Test func everyTapGoesSomewhere() {
+        let app = AppModel.shared
+        let saved = (app.tab, app.homePath, app.botOpen)
+        defer { (app.tab, app.homePath, app.botOpen) = saved }
+        func tap(_ projectId: String, _ sessionId: String?, kind: String, link: String? = nil) -> Int {
+            app.tab = .projects
+            app.homePath = [.conversation(projectId: "p", sessionId: "open")]
+            app.botOpen = true
+            let before = app.jumps
+            app.openNotice(projectId: projectId, sessionId: sessionId, bot: false, kind: kind, link: link)
+            return app.jumps - before
+        }
+        #expect(tap("p", "s", kind: "conversation_settled") == 1)
+        #expect(app.homePath == [.conversation(projectId: "p", sessionId: "s")] && app.tab == .home && !app.botOpen)
+        #expect(tap("p", nil, kind: "cron_failed") == 1)
+        #expect(app.homePath == [.project("p")])
+        #expect(tap("p", "s", kind: "mcp_approval") == 1, "decided on Home, not in the chat it names")
+        #expect(app.homePath.isEmpty && app.tab == .home && !app.botOpen)
+        #expect(tap("", nil, kind: "restart_interrupted", link: "/") == 1, "several chats: Home lists them")
+        #expect(app.homePath.isEmpty && app.tab == .home && !app.botOpen)
+        #expect(tap("", nil, kind: "login_expiry", link: "/?accounts=1") == 1)
+        #expect(app.tab == .accounts && !app.botOpen)
+    }
 }
 
 @MainActor @Suite struct SelectTextTests {

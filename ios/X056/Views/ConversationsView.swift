@@ -44,7 +44,7 @@ struct ConversationsView: View {
         }
         .refreshable { await app.refreshProjects() }
         .sheet(isPresented: $showNew) {
-            NewConversationSheet(initialProject: projectId) { route in app.path.append(route) }
+            NewConversationSheet(initialProject: projectId) { route in app.path.append(route) }.closesOnJump()
         }
         .navigationTitle(project?.name ?? "Project")
         .navigationSubtitle(project?.providerLabel ?? "")

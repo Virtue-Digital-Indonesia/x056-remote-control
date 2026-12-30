@@ -81,16 +81,16 @@ struct ConversationView: View {
                 }
             }
             .sheet(isPresented: $showTree) {
-                if let sid = model.sessionId { AgentTreeView(projectId: model.projectId, sessionId: sid) }
+                if let sid = model.sessionId { AgentTreeView(projectId: model.projectId, sessionId: sid).closesOnJump() }
             }
             .sheet(isPresented: $showAutopilot) {
-                if let sid = model.sessionId { AutopilotSheet(projectId: model.projectId, sessionId: sid, taskList: model.taskList) }
+                if let sid = model.sessionId { AutopilotSheet(projectId: model.projectId, sessionId: sid, taskList: model.taskList).closesOnJump() }
             }
             .sheet(item: $tasks) { t in
-                if let sid = model.sessionId { TaskListSheet(store: model.taskList, sessionId: sid, adding: t.adding) }
+                if let sid = model.sessionId { TaskListSheet(store: model.taskList, sessionId: sid, adding: t.adding).closesOnJump() }
             }
             .fullScreenCover(isPresented: $showTranscript) {
-                if let sid = model.sessionId { TranscriptView(projectId: model.projectId, sessionId: sid, title: model.conversation?.title ?? "Transcript") }
+                if let sid = model.sessionId { TranscriptView(projectId: model.projectId, sessionId: sid, title: model.conversation?.title ?? "Transcript").closesOnJump() }
             }
             .environment(\.openTranscript, model.sessionId.map { OpenTranscriptAction(sessionId: $0) { showTranscript = true } })
             .task { await model.load() }

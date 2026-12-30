@@ -88,8 +88,9 @@ struct HomeView: View {
             }
         }
         .sheet(isPresented: $showNew) {
-            NewConversationSheet { route in app.homePath.append(route) }
+            NewConversationSheet { route in app.homePath.append(route) }.closesOnJump()
         }
+        .onChange(of: app.jumps) { renaming = nil }
         .alert("Rename conversation", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Title", text: $newTitle)
             Button("Rename") {

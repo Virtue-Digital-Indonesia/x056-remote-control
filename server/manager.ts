@@ -3423,6 +3423,11 @@ export class SessionManager {
         const from = data.sender as MessageSender | undefined;
         pid = from?.projectId; sid = from?.sessionId;
       }
+      // A restart that stopped ONE conversation is about that one.
+      if (kind === 'restart_interrupted') {
+        const only = Array.isArray(data.sessions) && data.sessions.length === 1 ? data.sessions[0] as { projectId?: string; sessionId?: string | null } : undefined;
+        pid = only?.projectId; sid = only?.sessionId ?? undefined;
+      }
       const p = pid ? this.projects().get(pid) : undefined;
       const c = sid ? p?.conversations?.find((x) => x.sessionId === sid) : undefined;
       return noticeFor(kind, data, {

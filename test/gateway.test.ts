@@ -123,6 +123,16 @@ describe('gateway e2e', () => {
     expect(text).toContain('session_done');
   }, 20000);
 
+  it('a stream with nothing to replay still answers at once', async () => {
+    // iOS reports the response only with its first body byte: without one the
+    // app stayed without its chat list until the first ping, 15 s later.
+    const stream = await fetch(`${base}/api/sessions/current/stream?since=${Date.now() + 3600_000}&token=${TOKEN}`);
+    const reader = stream.body!.getReader();
+    const first = await Promise.race([reader.read(), new Promise<null>((r) => setTimeout(() => r(null), 2000))]);
+    await reader.cancel().catch(() => {});
+    expect(first && new TextDecoder().decode(first.value)).toBe(': ping\n\n');
+  });
+
   it('accounts endpoint returns registry state with quota errors handled gracefully', async () => {
     const res = await fetch(`${base}/api/accounts`, { headers: auth });
     expect(res.status).toBe(200);

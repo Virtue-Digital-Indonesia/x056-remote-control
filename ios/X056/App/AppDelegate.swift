@@ -79,6 +79,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             return
         }
         let bot = info["bot"] as? Bool == true
-        await MainActor.run { AppModel.shared.open(projectId: pid, sessionId: sid, bot: bot) }
+        let kind = info["kind"] as? String, link = info["url"] as? String
+        await MainActor.run { AppModel.shared.openNotice(projectId: pid, sessionId: sid, bot: bot, kind: kind, link: link) }
     }
 }

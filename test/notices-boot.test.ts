@@ -29,6 +29,17 @@ it('a restart that killed three turns is ONE notice; the resume cards stay per c
   expect(r[0].data.notice).toMatchObject({ tier: 'normal', body: '3 conversations were interrupted by a restart. Open them to resume.' });
   expect((r[0].data.notice as { id: string }).id).toMatch(/^restart:\d{4}-/);
 });
+it('a restart that killed ONE turn opens that conversation', () => {
+  const { events } = boot((stateDir) => {
+    mkdirSync(join(stateDir, 'inflight'), { recursive: true });
+    writeFileSync(join(stateDir, 'inflight', 's1.json'), JSON.stringify({ projectId: 'p', sessionId: 's1', prompt: 'x' }));
+  });
+  const r = events.filter((e) => e.kind === 'restart_interrupted');
+  expect(r).toHaveLength(1);
+  expect(r[0].data.notice).toMatchObject({ title: 'x056 restarted', projectId: 'p', sessionId: 's1', link: '/?project=p&session=s1', tag: 'x056-restart' });
+  // The event itself names none: a client would mark that chat unread for it.
+  expect(r[0].data.sessionId).toBeUndefined();
+});
 it('a clean boot sends no restart notice', () => {
   const { events } = boot(() => {});
   expect(events.some((e) => e.kind === 'restart_interrupted')).toBe(false);
